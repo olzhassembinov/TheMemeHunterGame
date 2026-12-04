@@ -5,6 +5,7 @@ using MemeHunter.Net;
 using MemeHunter.UI.Kit;
 using TMPro;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace MemeHunter.UI.Hunt
 {
@@ -22,40 +23,38 @@ namespace MemeHunter.UI.Hunt
         /// <summary>A real catch: the rewards come from the submission answer; `before` is the profile before the catch.</summary>
         public static Popup ShowServer(string cardId, string serverRarity, SubmissionResultDto result, PlayerDto before, Action onClosed = null)
         {
-            var rewards = $"+{result.Reward} coins   +{result.Xp} XP";
-            if (before != null && before.BoosterActive) rewards += $" (x{before.Booster.Multiplier} boost)";
-            if (result.Streak > 0)
-            {
-                var days = result.Streak == 1 ? "1 day" : result.Streak + " days";
-                rewards += before != null && !before.StreakDoneToday ? $"\nStreak: {days}! Come back tomorrow." : $"\nStreak: {days}";
-            }
+            var xp = $"+{result.Xp}";
+            if (before != null && before.BoosterActive) xp += $" x{before.Booster.Multiplier}";
+            var extra = string.Empty;
+            if (result.Streak > 0 && before != null && !before.StreakDoneToday) extra = "Streak saved! Come back tomorrow.";
             if (before != null)
             {
                 var newRank = Ranks.NumberForXp(before.Xp + result.Xp);
-                if (newRank > Ranks.Number(before.Rank)) rewards += $"\nRank up! New rank: {Ranks.NameOf(newRank)}.";
+                if (newRank > Ranks.Number(before.Rank)) extra += (extra.Length > 0 ? "\n" : string.Empty) + $"Rank up! New rank: {Ranks.NameOf(newRank)}.";
             }
-            return Build(MemeCatalog.ForCard(cardId, serverRarity), serverRarity, rewards, onClosed);
+            var streak = result.Streak > 0 ? (result.Streak == 1 ? "1 DAY" : result.Streak + " DAYS") : "-";
+            return Build(MemeCatalog.ForCard(cardId, serverRarity), serverRarity, $"+{result.Reward}", xp, streak, extra, onClosed);
         }
 
         /// <summary>The DEV test meme and the editor previews: rewards counted on the phone.</summary>
         public static Popup Show(PlayerProgress.CatchResult result, string serverRarity, int coins, Action onClosed = null)
         {
-            var rewards = $"+{coins} coins   +{result.XpGained} XP";
-            if (result.IsDuplicate) rewards += "\nYou already had it: turned into coins!";
-            if (result.LeveledUp) rewards += $"\nLevel up! You are now level {PlayerProgress.Level}.";
-            return Build(result.Meme, serverRarity, rewards, onClosed);
+            var extra = string.Empty;
+            if (result.IsDuplicate) extra = "You already had it: turned into coins!";
+            if (result.LeveledUp) extra += (extra.Length > 0 ? "\n" : string.Empty) + $"Level up! You are now level {PlayerProgress.Level}.";
+            return Build(result.Meme, serverRarity, $"+{coins}", $"+{result.XpGained}", "-", extra, onClosed);
         }
 
-        static Popup Build(MemeData meme, string serverRarity, string rewards, Action onClosed)
+        static Popup Build(MemeData meme, string serverRarity, string coins, string xp, string streak, string extra, Action onClosed)
         {
             var rarity = Rarity.Parse(serverRarity);
             var color = Rarity.ColorOf(rarity);
 
-            var popup = Popup.Create("Meme caught!", rewards, CardHeight + 30f, onClosed);
+            var popup = Popup.Create("Meme caught!", extra, CardHeight + 30f + 112f, onClosed);
             popup.Content.SetSiblingIndex(popup.Body.transform.GetSiblingIndex());   // the card first, rewards under it
 
             // Glow (rarity colour) behind the card.
-            var stage = Ui.Rect("Stage", popup.Content).Place(new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(CardWidth, CardHeight));
+            var stage = Ui.Rect("Stage", popup.Content).Place(new Vector2(0.5f, 1f), new Vector2(0f, -15f), new Vector2(CardWidth, CardHeight));
             var glow = Ui.Rounded("Glow", stage, new Color(color.r, color.g, color.b, 0.55f), 34f);
             glow.raycastTarget = false;
             glow.rectTransform.Stretch(-10f);
@@ -82,12 +81,40 @@ namespace MemeHunter.UI.Hunt
             var logo = Ui.Text("Logo", back, "MH", 72f, MemeHunterUiColors.Lime, display: true);
             logo.rectTransform.Stretch();
 
-            popup.Body.alpha = 0f;                                   // rewards fade in after the flip
-            popup.StartCoroutine(Flip(stage, front.gameObject, back.gameObject, popup.Body, glow));
+            // Rewards (Figma: COINS / XP / STREAK tiles), then the two buttons instead of the round check.
+            var tiles = Ui.Rect("Rewards", popup.Content).Place(new Vector2(0.5f, 0f), Vector2.zero, new Vector2(386f, 96f));
+            var canvasGroup = tiles.gameObject.AddComponent<CanvasGroup>();
+            canvasGroup.alpha = 0f;
+            var values = new[] { ("COINS", coins), ("XP", xp), ("STREAK", streak) };
+            for (var i = 0; i < 3; i++)
+            {
+                var tile = Widgets.StatTile(tiles, values[i].Item1, values[i].Item2);
+                tile.Place(new Vector2(0f, 0.5f), new Vector2(i * (118f + 16f), 0f), new Vector2(118f, 96f));
+            }
+
+            popup.AcceptButton.gameObject.SetActive(false);
+            popup.AcceptButton.transform.parent.GetComponent<LayoutElement>().preferredHeight = 0f;
+            var again = Ui.PillButton("Hunt Again", popup.Card, "HUNT AGAIN", () =>
+            {
+                popup.SetAcceptAction(null);
+                popup.Close();
+                AppNav.OpenHunt(startHunting: true);
+            }, 24f);
+            again.gameObject.AddComponent<LayoutElement>().preferredHeight = 64f;
+            var (collection, _) = Widgets.Secondary(popup.Card, "OPEN COLLECTION", () =>
+            {
+                popup.SetAcceptAction(null);
+                popup.Close();
+                AppNav.OpenScreen(AppNav.Collections);
+            });
+            collection.gameObject.AddComponent<LayoutElement>().preferredHeight = 64f;
+
+            popup.Body.gameObject.SetActive(!string.IsNullOrEmpty(extra));
+            popup.StartCoroutine(Flip(stage, front.gameObject, back.gameObject, canvasGroup, glow));
             return popup;
         }
 
-        static IEnumerator Flip(RectTransform stage, GameObject front, GameObject back, TextMeshProUGUI rewards, RoundedRectGraphic glow)
+        static IEnumerator Flip(RectTransform stage, GameObject front, GameObject back, CanvasGroup rewards, RoundedRectGraphic glow)
         {
             front.SetActive(false);
             back.SetActive(true);

@@ -20,15 +20,14 @@ namespace MemeHunter.UI.Hunt
     {
         const float RefreshSeconds = 15f;
         const double NearbyPopupM = 120.0;      // server positions are rounded to ~100 m, so "nearby" is generous
-        const float ButtonSize = 58f;
-        const float Gap = 10f;
+        const float ButtonSize = 64f;
+        const float Gap = 12f;
 
         TileMapLayer map;
         RectTransform dotLayer;
         RectTransform playerDot;
         DirectionPanel panel;
-        RectTransform navGroup;
-        bool navOpen = true;
+        RectTransform coinChip, streakChip;
 
         readonly List<NearbyCardDto> cards = new List<NearbyCardDto>();
         readonly HashSet<string> announced = new HashSet<string>();   // cards that already showed the popup
@@ -59,8 +58,17 @@ namespace MemeHunter.UI.Hunt
         {
             UpdateDots();
             panel.SetHuntGlow(CameraUnlocked);
+            UpdateChips();
             if (!loading && Time.unscaledTime >= nextRefresh)
                 RefreshNearby();
+        }
+
+        void UpdateChips()
+        {
+            var player = Session.Player;
+            Chip.SetText(coinChip, player != null ? player.CurrencyBalance.ToString() : "0");
+            var days = player != null ? player.CurrentStreak : 0;
+            Chip.SetText(streakChip, days == 1 ? "1 DAY" : days + " DAYS");
         }
 
         /// <summary>Asks the server for the memes around the player (every 15 s while the Map is open).</summary>
@@ -152,18 +160,21 @@ namespace MemeHunter.UI.Hunt
             if (hunt != null)
             {
                 panel.SetTarget(hunt.Lat, hunt.Lng);
+                panel.SetButtonLabel("CONTINUE HUNT");
                 var left = Session.HuntTimeLeft(hunt);
-                var what = "YOUR MEME · " + RarityName(hunt.Rarity) + (left.HasValue ? " · " + Session.FormatTimeLeft(left.Value) : string.Empty);
+                var what = "HUNTING · " + RarityName(hunt.Rarity) + (left.HasValue ? " · " + Session.FormatTimeLeft(left.Value) : string.Empty);
                 panel.Show(what, Rarity.ColorOf(hunt.Rarity), FormatDistance(nearestM));
             }
             else if (nearest != null)
             {
                 panel.SetTarget(nearest.ApproxLat, nearest.ApproxLng);
+                panel.SetButtonLabel("START HUNT");
                 panel.Show("NEAREST MEME · " + RarityName(nearest.Rarity), Rarity.ColorOf(nearest.Rarity), FormatDistance(nearestM));
             }
             else
             {
                 panel.ClearTarget();
+                panel.SetButtonLabel("START HUNT");
                 panel.Show("NO MEMES NEARBY", null, "Keep exploring");
             }
 
@@ -285,35 +296,23 @@ namespace MemeHunter.UI.Hunt
             meInner.raycastTarget = false;
             meInner.rectTransform.Stretch(4f);
 
-            // Map tools (right edge, upper): zoom +, zoom -, show/hide dots, recenter.
-            var tools = Column(root, "Map Tools", new Vector2(1f, 1f), new Vector2(-14f, -40f), 4);
-            AddButton(tools, "Zoom In", theme?.plusIcon, () => map.ZoomBy(1));
-            AddButton(tools, "Zoom Out", theme?.minusIcon, () => map.ZoomBy(-1));
-            AddButton(tools, "Show Hide Dots", theme?.showHideIcon, () => dotLayer.gameObject.SetActive(!dotLayer.gameObject.activeSelf));
-            AddButton(tools, "Recenter", theme?.mapIcon, () => { map.Recenter(); nextRefresh = 0f; });
+            // Chips (top left): coins and the daily streak.
+            coinChip = Chip.Create(root, "Coins", "coin", "0", false, default, Chip.Ink, 100f);
+            coinChip.Place(new Vector2(0f, 1f), new Vector2(24f, -52f), new Vector2(100f, 40f));
+            streakChip = Chip.Create(root, "Streak", "flame", "0 DAYS", true, Chip.Orange, Color.white, 130f);
+            streakChip.Place(new Vector2(0f, 1f), new Vector2(130f, -52f), new Vector2(130f, 40f));
+            coinChip.pivot = streakChip.pivot = new Vector2(0f, 1f);
 
-            // Navigation (right edge, bottom-up, above the direction bar): the pages, Donate and the MH toggle.
-            navGroup = Column(root, "Navigation", new Vector2(1f, 0f), new Vector2(-14f, DirectionPanel.Height + 18f), 6);
-            navGroup.GetComponent<VerticalLayoutGroup>().childAlignment = TextAnchor.LowerCenter;
-            AddButton(navGroup, "Profile", theme?.profileIcon, () => AppNav.OpenScreen(AppNav.Profile));
-            if (Features.Notifications)                                    // sample messages only: no server notifications yet
-                AddButton(navGroup, "Notifications", theme?.notificationsIcon, () => AppNav.OpenScreen(AppNav.Notifications));
-            AddButton(navGroup, "Collections", theme?.collectionIcon, () => AppNav.OpenScreen(AppNav.Collections));
-            AddButton(navGroup, "Leaderboard", theme?.leaderboardIcon, () => AppNav.OpenScreen(AppNav.Leaderboard));
-            if (Features.Donate)
-                AddButton(navGroup, "Donate", theme?.donateIcon, () => DonateScreen.Open());
-            AddButton(navGroup, "Menu Toggle", theme?.menuToggleIcon, ToggleNav);
+            // Map tools (right edge): show/hide dots, zoom +, zoom -, recenter.
+            var tools = Column(root, "Map Tools", new Vector2(1f, 1f), new Vector2(-24f, -52f), 4);
+            AddTool(tools, "Show Hide Dots", "layers", () => dotLayer.gameObject.SetActive(!dotLayer.gameObject.activeSelf));
+            AddTool(tools, "Zoom In", "plus", () => map.ZoomBy(1));
+            AddTool(tools, "Zoom Out", "minus", () => map.ZoomBy(-1));
+            AddTool(tools, "Recenter", "locate", () => { map.Recenter(); nextRefresh = 0f; });
 
             // Direction bar along the bottom edge (drawn last: on top of the map and the dots).
             panel = DirectionPanel.Create(root, OnHuntPressed);
             panel.Show("LOCATING", null, "Finding you...");
-        }
-
-        void ToggleNav()
-        {
-            navOpen = !navOpen;
-            for (var i = 0; i < navGroup.childCount - 1; i++)       // the MH toggle (last) always stays
-                navGroup.GetChild(i).gameObject.SetActive(navOpen);
         }
 
         static RectTransform Column(RectTransform parent, string name, Vector2 anchor, Vector2 offset, int count)
@@ -328,9 +327,9 @@ namespace MemeHunter.UI.Hunt
             return column;
         }
 
-        static Button AddButton(RectTransform column, string name, Sprite icon, Action onClick)
+        static Button AddTool(RectTransform column, string name, string icon, Action onClick)
         {
-            var button = Ui.IconButton(name, column, icon, onClick);
+            var button = Chip.Round(column, name, icon, ButtonSize, onClick);
             var size = button.gameObject.AddComponent<LayoutElement>();
             size.preferredWidth = ButtonSize;
             size.preferredHeight = ButtonSize;

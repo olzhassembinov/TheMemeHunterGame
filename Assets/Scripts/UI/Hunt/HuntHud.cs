@@ -61,6 +61,8 @@ namespace MemeHunter.UI.Hunt
         TextMeshProUGUI actionLabel;
         Image actionImage;
         RectTransform sideMenu;
+        RectTransform hintPill;
+        TextMeshProUGUI hintText;
         Button backButton;
         CompassWidget compass;
         bool hasTarget;
@@ -206,12 +208,16 @@ namespace MemeHunter.UI.Hunt
 
             // The pill is "Start hunt" without a hunt, "Catch" during one. Disabled = faded.
             var idle = phase == HuntPhase.NoHunt;
-            actionLabel.text = idle ? "Start hunt" : collecting ? "Take photo" : "Catch";
+            actionLabel.text = idle ? "START HUNT" : collecting ? "TAKE PHOTO" : "CATCH";
             var enabled = busyMessage == null && (idle || (collecting ? IsSteady : CanCatch));
             actionButton.interactable = enabled;
             actionImage.color = enabled ? Color.white : new Color(1f, 1f, 1f, 0.45f);
             actionLabel.color = enabled ? Color.white : new Color(1f, 1f, 1f, 0.7f);
-            actionButton.gameObject.SetActive(phase != HuntPhase.Searching && phase != HuntPhase.Walking);
+            actionButton.gameObject.SetActive(phase != HuntPhase.Searching);
+            var hint = collecting || phase == HuntPhase.Near ? "Photograph the place, not people or number plates"
+                : phase == HuntPhase.Walking ? "Get within 30 m to catch" : null;
+            hintPill.gameObject.SetActive(hint != null);
+            if (hint != null) hintText.text = hint;
             if (backButton != null) backButton.interactable = busyMessage == null && phase != HuntPhase.Searching;
         }
 
@@ -226,8 +232,8 @@ namespace MemeHunter.UI.Hunt
                 case HuntPhase.Walking: return $"{name} is hiding nearby. Get closer!" + TimerLine();
                 case HuntPhase.Near:
                     if (!MemeInFrame) return "It's here! Turn around and follow the arrow." + TimerLine();
-                    if (!IsSteady) return "Hold still..." + TimerLine();
-                    return "Got it! Tap Catch!" + TimerLine();
+                    if (!IsSteady) return "Meme in sight! Hold still" + TimerLine();
+                    return "Meme in sight! Tap CATCH" + TimerLine();
                 default: return "Tap Start hunt to look for memes around you.";
             }
         }
@@ -236,7 +242,7 @@ namespace MemeHunter.UI.Hunt
         string TimerLine()
         {
             if (!timeLeft.HasValue) return string.Empty;
-            var text = "Time left " + MemeHunter.Net.Session.FormatTimeLeft(timeLeft.Value);
+            var text = "Reserved for you · " + MemeHunter.Net.Session.FormatTimeLeft(timeLeft.Value);
             return timeLeft.Value.TotalMinutes < 5 ? $"\n<size=80%><color=#FF8A8A>{text}</color></size>" : $"\n<size=80%>{text}</size>";
         }
 
@@ -254,12 +260,7 @@ namespace MemeHunter.UI.Hunt
             }
         }
 
-        void SetMenuOpen(bool open)
-        {
-            menuOpen = open;
-            for (var i = 0; i < sideMenu.childCount - 1; i++)          // the last child is the MH toggle: always visible
-                sideMenu.GetChild(i).gameObject.SetActive(open);
-        }
+        void SetMenuOpen(bool open) { }                              // the side menu is gone: the tab bar replaced it
 
         // ---------- Construction ----------
 
@@ -273,25 +274,25 @@ namespace MemeHunter.UI.Hunt
             fog.raycastTarget = false;
 
             // Narrative box: semi-transparent navy, white text (PDF: "narrative box at the top").
-            var box = Ui.Rounded("Narrative Box", canvas, new Color(0.15f, 0.18f, 0.36f, 0.72f), 22f);
+            var box = Ui.Rounded("Narrative Box", canvas, new Color(0.15f, 0.18f, 0.36f, 0.88f), 30f);
             box.raycastTarget = false;
-            box.rectTransform.Place(new Vector2(0.5f, 1f), new Vector2(0f, -56f), new Vector2(440f, 84f));
+            box.rectTransform.Place(new Vector2(0.5f, 1f), new Vector2(0f, -120f), new Vector2(434f, 94f));
             narrative = Ui.Text("Narrative", box.transform, string.Empty, 22f, Color.white);
             narrative.rectTransform.Stretch(14f);
             narrative.enableAutoSizing = true;
             narrative.fontSizeMin = 16f;
-            narrative.fontSizeMax = 22f;
+            narrative.fontSizeMax = 26f;
 
             // Distance block: big lime Jaro number on a navy pill (design fix "цифро блок с дистанцией").
             var pill = Ui.Rounded("Distance Block", canvas, new Color(0.15f, 0.18f, 0.36f, 0.72f), 30f);
             pill.raycastTarget = false;
-            distanceBlock = pill.rectTransform.Place(new Vector2(0.5f, 1f), new Vector2(0f, -152f), new Vector2(190f, 60f));
+            distanceBlock = pill.rectTransform.Place(new Vector2(0.5f, 1f), new Vector2(0f, -360f), new Vector2(150f, 56f));
             distanceText = Ui.Text("Distance", pill.transform, string.Empty, 40f, MemeHunterUiColors.Lime, display: true);
             distanceText.rectTransform.Stretch();
             distanceText.textWrappingMode = TextWrappingModes.NoWrap;
 
             // Three dots for the photos of this hunt (shown only while photos 2 and 3 are collected), where the distance block sits.
-            photoDots = Ui.Rect("Photo Dots", canvas).Place(new Vector2(0.5f, 1f), new Vector2(0f, -152f), new Vector2(140f, 30f));
+            photoDots = Ui.Rect("Photo Dots", canvas).Place(new Vector2(0.5f, 1f), new Vector2(0f, -240f), new Vector2(140f, 30f));
             photoDotGraphics = new RoundedRectGraphic[3];
             for (var i = 0; i < photoDotGraphics.Length; i++)
             {
@@ -303,10 +304,10 @@ namespace MemeHunter.UI.Hunt
             photoDots.gameObject.SetActive(false);
 
             compass = CompassWidget.Create(canvas);
-            ((RectTransform)compass.transform).Place(new Vector2(0.5f, 1f), new Vector2(0f, -150f), new Vector2(150f, 126f));
+            ((RectTransform)compass.transform).Place(new Vector2(0.5f, 1f), new Vector2(0f, -230f), new Vector2(150f, 126f));
 
             // Target frame: four lime corner brackets (Figma Scan Centre), 200x200 in the middle.
-            frame = Ui.Rect("Target Frame", canvas).Place(new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(200f, 200f));
+            frame = Ui.Rect("Target Frame", canvas).Place(new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(216f, 216f));
             frameBars = new RoundedRectGraphic[8];
             var corners = new[] { new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, 0), new Vector2(1, 0) };
             for (var i = 0; i < 4; i++)
@@ -330,39 +331,37 @@ namespace MemeHunter.UI.Hunt
             arrow.pivot = new Vector2(0.5f, 0.5f);
             arrow.gameObject.SetActive(false);
 
-            // Catch / Start hunt pill at the bottom centre (Figma 185x58).
-            actionButton = Ui.PillButton("Action", canvas, "Catch", OnActionPressed, 30f);
+            // Photo hint / "get closer" line above the button (Figma "Photo hint").
+            var hintBox = Ui.Rounded("Hint", canvas, new Color(0.15f, 0.18f, 0.36f, 0.88f), 20f);
+            hintBox.raycastTarget = false;
+            hintPill = hintBox.rectTransform.Place(new Vector2(0.5f, 0f), new Vector2(0f, 134f), new Vector2(408f, 41f));
+            hintText = Ui.Text("Hint Text", hintBox.transform, string.Empty, 17f, Color.white);
+            if (theme != null) hintText.font = theme.Body(TextWeight.Bold);
+            hintText.rectTransform.Stretch(8f);
+            hintText.textWrappingMode = TextWrappingModes.NoWrap;
+            hintText.enableAutoSizing = true;
+            hintText.fontSizeMin = 12f;
+            hintText.fontSizeMax = 17f;
+
+            // CATCH / START HUNT: full-width pill at the bottom (Figma 434x64).
+            actionButton = Ui.PillButton("Action", canvas, "CATCH", OnActionPressed, 28f);
             actionImage = (Image)actionButton.targetGraphic;
             actionLabel = actionButton.GetComponentInChildren<TextMeshProUGUI>();
-            ((RectTransform)actionButton.transform).Place(new Vector2(0.5f, 0f), new Vector2(0f, 130f), new Vector2(210f, 64f));
+            if (theme != null) actionLabel.font = theme.Body(TextWeight.Bold);
+            actionLabel.characterSpacing = 4f;
+            ((RectTransform)actionButton.transform).Place(new Vector2(0.5f, 0f), new Vector2(0f, 56f), new Vector2(434f, 64f));
+            ((RectTransform)actionButton.transform).pivot = new Vector2(0.5f, 0f);
 
-            // Side menu (right edge, bottom-up): Profile, Map, Notifications, XD (Collections), Leaderboard, Donate,
-            // MH toggle. While hunting only MH shows; MH opens the rest.
-            const int buttons = 7;
-            sideMenu = Ui.Rect("Side Menu", canvas).Place(new Vector2(1f, 0f), new Vector2(-14f, 40f),
-                new Vector2(MenuButtonSize, buttons * MenuButtonSize + (buttons - 1) * MenuGap));
-            var column = sideMenu.gameObject.AddComponent<VerticalLayoutGroup>();
-            column.spacing = MenuGap;
-            column.childAlignment = TextAnchor.LowerCenter;
-            column.childControlWidth = true;
-            column.childControlHeight = true;
-            column.childForceExpandHeight = false;
-
-            AddMenuButton("Profile", theme?.profileIcon, () => AppNav.OpenScreen(AppNav.Profile));
-            AddMenuButton("Map", theme?.mapIcon, () => AppNav.OpenScreen(AppNav.Map));
-            if (Features.Notifications)                                    // sample messages only: no server notifications yet
-                AddMenuButton("Notifications", theme?.notificationsIcon, () => AppNav.OpenScreen(AppNav.Notifications));
-            AddMenuButton("Collections", theme?.collectionIcon, () => AppNav.OpenScreen(AppNav.Collections));
-            AddMenuButton("Leaderboard", theme?.leaderboardIcon, () => AppNav.OpenScreen(AppNav.Leaderboard));
-            if (Features.Donate)
-                AddMenuButton("Donate", theme?.donateIcon, () => DonateScreen.Open());
-            AddMenuButton("Menu Toggle", theme?.menuToggleIcon, () => { menuOpenedByPlayer = true; SetMenuOpen(!menuOpen); });
-            sideMenu.gameObject.SetActive(SideMenuEnabled);
-
-            // Back to the map (bottom-left): the way out of the AR screen while the side menu is switched off.
-            backButton = Ui.IconButton("Back To Map", canvas, theme?.mapIcon, () => AppNav.OpenScreen(AppNav.Map));
-            ((RectTransform)backButton.transform).Place(new Vector2(0f, 0f), new Vector2(14f, 40f), new Vector2(62f, 62f));
-            backButton.gameObject.SetActive(!SideMenuEnabled);
+            // Close (top left): back to the Map.
+            var close = Ui.Rounded("Close", canvas, new Color(0.15f, 0.18f, 0.36f, 0.88f), 32f);
+            close.rectTransform.Place(new Vector2(0f, 1f), new Vector2(24f, -48f), new Vector2(64f, 64f));
+            close.rectTransform.pivot = new Vector2(0f, 1f);
+            var closeIcon = Ui.Image("Icon", close.transform, Icons.Get("close"));
+            closeIcon.color = Color.white;
+            closeIcon.rectTransform.Place(new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(28f, 28f));
+            backButton = close.gameObject.AddComponent<Button>();
+            backButton.targetGraphic = close;
+            backButton.onClick.AddListener(() => AppNav.OpenScreen(AppNav.Map));
         }
 
         void AddMenuButton(string name, Sprite icon, Action onClick)

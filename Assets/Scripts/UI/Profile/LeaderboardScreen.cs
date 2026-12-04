@@ -29,11 +29,11 @@ namespace MemeHunter.UI.Profile
         /// <summary>Rivals are simulated on the phone until the server leaderboard exists: say so in small print.</summary>
         const bool ShowSimulatedNote = true;
 
-        const float Side = 18f;             // screen margin
-        const float Width = 462f;           // 498 - 2 x 18
-        const float ContentTop = 152f;      // below the header and the switch
-        const float CloseArea = 95f;        // the round close button at the bottom
-        const float FooterHeight = 66f;
+        const float Side = 32f;             // screen margin
+        const float Width = 434f;           // 498 - 2 x 32 (Figma)
+        const float ContentTop = 134f;      // below the header and the switch
+        const float CloseArea = 114f;       // the tab bar at the bottom
+        const float FooterHeight = 86f;
 
         static readonly Color CardFill = Fig.Water.WithAlpha(0.25f);
         static readonly Color RowFill = new Color(1f, 1f, 1f, 0.62f);
@@ -63,11 +63,10 @@ namespace MemeHunter.UI.Profile
             title.enableAutoSizing = true;
             title.fontSizeMin = 30f;
             title.fontSizeMax = 45f;
-            title.rectTransform.At(88f, 22f, 322f, 61f);
-            Fig.Line(root, 0f, 52f, 90f, Fig.MainText);
-            Fig.Line(root, 408f, 52f, 90f, Fig.MainText);
+            title.rectTransform.At(88f, 62f, 322f, 61f);
 
-            BuildSwitch(root);
+            if (!Features.WeeklyLeague) page = Page.Global;              // Figma has one board: no ME / GLOBAL switch
+            else BuildSwitch(root);
             if (Features.WeeklyLeague)
             {
                 var week = LocalLeague.Current();
@@ -78,9 +77,7 @@ namespace MemeHunter.UI.Profile
                 return;
             }
 
-            if (page == Page.Global) BuildServerGlobal(root);
-            else BuildServerMe(root);
-            CloseButton(root);
+            BuildServerGlobal(root);
             if (Application.isPlaying && !requestedThisVisit)
             {
                 requestedThisVisit = true;
@@ -608,7 +605,7 @@ namespace MemeHunter.UI.Profile
 
             var xp = Fig.Display(rect, row.Xp + " XP", 21f, Fig.MainText);
             xp.alignment = TextAlignmentOptions.MidlineRight;
-            xp.rectTransform.At(300f, 0f, 146f, 60f);
+            xp.rectTransform.At(280f, 0f, 146f, 60f);
             return y + 60f;
         }
 
@@ -633,20 +630,20 @@ namespace MemeHunter.UI.Profile
             rank.fontSizeMin = 16f;
             rank.fontSizeMax = 24f;
             rank.rectTransform.At(6f, 0f, 50f, FooterHeight);
-            Avatar(card, AvatarCatalog.SelectedIndex, 44f, PlayerBorder, 3f).At(58f, 11f, 44f, 44f);
+            Avatar(card, AvatarCatalog.SelectedIndex, 44f, PlayerBorder, 3f).At(58f, 21f, 44f, 44f);
 
             var name = Fig.Body(card, me.DisplayName, 16f, Fig.MainText, TextWeight.Bold);
             name.textWrappingMode = TextWrappingModes.NoWrap;
             name.overflowMode = TextOverflowModes.Ellipsis;
-            name.rectTransform.At(112f, 10f, 200f, 22f);
+            name.rectTransform.At(112f, 20f, 200f, 22f);
             var line = Fig.Body(card, NextRankLine(Session.Player, me.Rank), 13f, PromoteInk, TextWeight.Bold);
             line.textWrappingMode = TextWrappingModes.NoWrap;
             line.overflowMode = TextOverflowModes.Ellipsis;
-            line.rectTransform.At(112f, 34f, 210f, 20f);
+            line.rectTransform.At(112f, 44f, 210f, 20f);
 
             var xp = Fig.Display(card, me.Xp + " XP", 22f, Fig.MainText);
             xp.alignment = TextAlignmentOptions.MidlineRight;
-            xp.rectTransform.At(316f, 0f, 132f, FooterHeight);
+            xp.rectTransform.At(296f, 0f, 124f, FooterHeight);
         }
 
         static void NameAndLine(RectTransform rect, string playerName, string detail)

@@ -3,34 +3,30 @@ using MemeHunter.Game;
 using MemeHunter.UI.Kit;
 using TMPro;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace MemeHunter.UI.Hunt
 {
     /// <summary>
-    /// The Map's direction bar, docked to the bottom edge like the route panels of 2GIS and Strava: a rectangular
-    /// navy panel with a direction tile (lime arrow toward the meme, turned by where the phone points, and an N mark),
-    /// what the target is (nearest meme or the claimed one, with its rarity), the distance in big lime digits, and
-    /// the Hunt button that opens the camera (gold halo when a meme is close). It replaced the distance pill and
-    /// the round compass that used to sit at the top of the Map.
+    /// Figma "HuntPanel" on the Map: a light card above the tab bar with a navy direction tile (lime arrow toward
+    /// the meme, turned by where the phone points), what the target is (nearest / hunting) with its rarity dot,
+    /// the distance in big Jaro digits and the START HUNT button that opens the AR camera.
     /// </summary>
     public sealed class DirectionPanel : MonoBehaviour
     {
-        /// <summary>Visible height above the bottom edge: other Map elements stay above this.</summary>
-        public const float Height = 118f;
-        const float Overhang = 32f;          // drawn below the edge, so only the top corners show as rounded
-        const float Radius = 20f;
-        const float TextLeft = 118f;         // where the caption / distance start (right of the direction tile)
-        const float TextRight = 104f;        // space kept free for the Hunt button
+        /// <summary>Space from the bottom edge to the top of the card: other Map elements stay above this.</summary>
+        public const float Height = 120f + 201f + 12f;
+        const float Margin = 24f;
 
-        static readonly Color Navy = new Color(0.15f, 0.18f, 0.36f, 0.96f);
+        static readonly Color Navy = Fig.Hex("262E5B");
 
         RectTransform needle;
-        RectTransform northRing;
         TriangleGraphic arrow;
         TextMeshProUGUI caption;
         TextMeshProUGUI distance;
+        TextMeshProUGUI buttonLabel;
         RoundedRectGraphic rarityDot;
-        RoundedRectGraphic huntHalo;
+        RectTransform button;
         bool hasTarget;
         double targetLat, targetLng;
         float shownAngle;
@@ -38,17 +34,17 @@ namespace MemeHunter.UI.Hunt
 
         public static DirectionPanel Create(RectTransform parent, Action onHunt)
         {
-            // Raycast target on: a tap on the panel must not pan the map underneath.
-            var background = Ui.Rounded("Direction Panel", parent, Navy, Radius);
-            var rect = background.rectTransform;
-            rect.anchorMin = new Vector2(0f, 0f);
-            rect.anchorMax = new Vector2(1f, 0f);
-            rect.pivot = new Vector2(0.5f, 0f);
-            rect.anchoredPosition = new Vector2(0f, -Overhang);
-            rect.sizeDelta = new Vector2(0f, Height + Overhang);
+            // Raycast target on: a tap on the card must not pan the map underneath.
+            var card = Ui.BorderedCard("Hunt Panel", parent, Chip.Pale, Chip.Border, 28f, 2f);
+            card.anchorMin = new Vector2(0f, 0f);
+            card.anchorMax = new Vector2(1f, 0f);
+            card.pivot = new Vector2(0.5f, 0f);
+            card.anchoredPosition = new Vector2(0f, 120f);
+            card.offsetMin = new Vector2(Margin, 120f);
+            card.offsetMax = new Vector2(-Margin, 120f + 201f);
 
-            var panel = background.gameObject.AddComponent<DirectionPanel>();
-            panel.Build(rect, onHunt);
+            var panel = card.gameObject.AddComponent<DirectionPanel>();
+            panel.Build(card, onHunt);
             return panel;
         }
 
@@ -69,11 +65,13 @@ namespace MemeHunter.UI.Hunt
             caption.text = what;
             rarityDot.gameObject.SetActive(rarity.HasValue);
             if (rarity.HasValue) rarityDot.color = rarity.Value;
-            caption.rectTransform.offsetMin = new Vector2(rarity.HasValue ? TextLeft + 18f : TextLeft, 12f);
+            caption.rectTransform.offsetMin = new Vector2(rarity.HasValue ? 118f + 18f : 118f, caption.rectTransform.offsetMin.y);
             distance.text = value;
         }
 
-        /// <summary>Gold pulsing halo around the Hunt button (a meme is close or a hunt is active).</summary>
+        public void SetButtonLabel(string label) => buttonLabel.text = label;
+
+        /// <summary>Pulsing Hunt button (a meme is close or a hunt is active).</summary>
         public void SetHuntGlow(bool on) => glow = on;
 
         // ---------- Per frame ----------
@@ -87,113 +85,78 @@ namespace MemeHunter.UI.Hunt
         /// <summary>Turns the arrow toward the target as seen from this position (the editor preview calls it once).</summary>
         public void PointFrom(double lat, double lng, bool smooth = false)
         {
-            var heading = GeoCompass.Heading;
-            northRing.localRotation = Quaternion.Euler(0f, 0f, heading);       // N stays on real north
             arrow.gameObject.SetActive(hasTarget);
             if (!hasTarget) return;
 
-            var relative = GeoCompass.Bearing(lat, lng, targetLat, targetLng) - heading;
-            // Smoothed so a noisy compass does not make the arrow jitter.
+            var relative = GeoCompass.Bearing(lat, lng, targetLat, targetLng) - GeoCompass.Heading;
             shownAngle = smooth ? Mathf.LerpAngle(shownAngle, relative, 1f - Mathf.Exp(-8f * Time.unscaledDeltaTime)) : relative;
             needle.localRotation = Quaternion.Euler(0f, 0f, -shownAngle);      // UI rotation is counter-clockwise
         }
 
         public void Pulse(float time)
         {
-            huntHalo.gameObject.SetActive(glow);
-            if (!glow) return;
-            var k = 0.5f + 0.5f * Mathf.Sin(time * 4f);
-            huntHalo.color = MemeHunterUiColors.LegendaryGold.WithAlpha(0.35f + 0.4f * k);
-            huntHalo.transform.localScale = Vector3.one * (1f + 0.07f * k);
+            var k = glow ? 0.5f + 0.5f * Mathf.Sin(time * 4f) : 0f;
+            button.localScale = Vector3.one * (1f + 0.025f * k);
         }
 
         // ---------- Construction ----------
 
-        void Build(RectTransform panel, Action onHunt)
+        void Build(RectTransform card, Action onHunt)
         {
             var theme = UiTheme.Get();
 
-            // Everything is laid out in the visible part (above the overhang).
-            var content = Ui.Rect("Content", panel);
-            content.anchorMin = Vector2.zero;
-            content.anchorMax = Vector2.one;
-            content.offsetMin = new Vector2(0f, Overhang);
-            content.offsetMax = Vector2.zero;
-
-            // Bottom-sheet handle.
-            var handle = Ui.Rounded("Handle", content, new Color(1f, 1f, 1f, 0.22f), 2.5f);
-            handle.raycastTarget = false;
-            handle.rectTransform.Place(new Vector2(0.5f, 1f), new Vector2(0f, -8f), new Vector2(44f, 5f));
-
-            // Direction tile: rounded square, an N on a ring that turns with the heading, the lime arrow on top.
-            var tile = Ui.Rounded("Direction", content, new Color(1f, 1f, 1f, 0.09f), 18f);
+            // Direction tile (Figma: 72x72 navy rounded square with a lime arrow).
+            var tile = Ui.Rounded("Direction", card, Navy, 18f);
             tile.raycastTarget = false;
-            tile.rectTransform.Place(new Vector2(0f, 0.5f), new Vector2(18f, -4f), new Vector2(82f, 82f));
-            northRing = Ui.Rect("North Ring", tile.transform).Stretch(3f);
-            var north = Ui.Text("N", northRing, "N", 13f, new Color(1f, 1f, 1f, 0.85f));
-            if (theme != null) north.font = theme.Body(TextWeight.Bold);
-            north.rectTransform.Place(new Vector2(0.5f, 1f), Vector2.zero, new Vector2(20f, 16f));
-            needle = Ui.Rect("Needle", tile.transform).Place(new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(82f, 82f));
+            tile.rectTransform.Place(new Vector2(0f, 1f), new Vector2(20f, -20f), new Vector2(72f, 72f));
+            tile.rectTransform.pivot = new Vector2(0f, 1f);
+            needle = Ui.Rect("Needle", tile.transform).Place(new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(72f, 72f));
             arrow = Ui.Rect("Arrow", needle).gameObject.AddComponent<TriangleGraphic>();
             arrow.color = MemeHunterUiColors.Lime;
             arrow.raycastTarget = false;
-            arrow.rectTransform.Place(new Vector2(0.5f, 0.5f), new Vector2(0f, 2f), new Vector2(32f, 40f));
+            arrow.rectTransform.Place(new Vector2(0.5f, 0.5f), new Vector2(0f, 2f), new Vector2(28f, 36f));
 
-            // Caption with a rarity dot, then the distance in Jaro.
-            rarityDot = Ui.Rounded("Rarity", content, Color.white, 6f);
+            // Caption with a rarity dot.
+            rarityDot = Ui.Rounded("Rarity", card, Color.white, 6f);
             rarityDot.raycastTarget = false;
-            rarityDot.rectTransform.Place(new Vector2(0f, 0.5f), new Vector2(TextLeft, 17f), new Vector2(12f, 12f));
+            rarityDot.rectTransform.Place(new Vector2(0f, 1f), new Vector2(118f, -31f), new Vector2(12f, 12f));
+            rarityDot.rectTransform.pivot = new Vector2(0f, 1f);
 
-            caption = Ui.Text("Caption", content, string.Empty, 14f, MemeHunterUiColors.LightPurple);
+            caption = Ui.Text("Caption", card, string.Empty, 15f, Chip.Blue);
             if (theme != null) caption.font = theme.Body(TextWeight.Bold);
             caption.alignment = TextAlignmentOptions.MidlineLeft;
             caption.textWrappingMode = TextWrappingModes.NoWrap;
             caption.overflowMode = TextOverflowModes.Ellipsis;
-            caption.characterSpacing = 6f;
-            Between(caption.rectTransform, TextLeft, 12f, 34f);
+            caption.characterSpacing = 4f;
+            caption.rectTransform.anchorMin = new Vector2(0f, 1f);
+            caption.rectTransform.anchorMax = new Vector2(1f, 1f);
+            caption.rectTransform.pivot = new Vector2(0f, 1f);
+            caption.rectTransform.offsetMin = new Vector2(118f, -44f);
+            caption.rectTransform.offsetMax = new Vector2(-16f, -20f);
 
-            distance = Ui.Text("Distance", content, string.Empty, 44f, MemeHunterUiColors.Lime, display: true);
+            distance = Ui.Text("Distance", card, string.Empty, 44f, Navy, display: true);
             distance.alignment = TextAlignmentOptions.MidlineLeft;
             distance.textWrappingMode = TextWrappingModes.NoWrap;
             distance.enableAutoSizing = true;
             distance.fontSizeMin = 22f;
             distance.fontSizeMax = 44f;
-            Between(distance.rectTransform, TextLeft, -42f, 12f);
+            distance.rectTransform.anchorMin = new Vector2(0f, 1f);
+            distance.rectTransform.anchorMax = new Vector2(1f, 1f);
+            distance.rectTransform.pivot = new Vector2(0f, 1f);
+            distance.rectTransform.offsetMin = new Vector2(118f, -98f);
+            distance.rectTransform.offsetMax = new Vector2(-16f, -44f);
 
-            // Hunt button (camera) on the right, with its halo behind and a small label under it.
-            huntHalo = Ui.Rounded("Hunt Halo", content, MemeHunterUiColors.LegendaryGold, 36f);
-            huntHalo.raycastTarget = false;
-            Centre(huntHalo.rectTransform, new Vector2(-52f, 12f), 72f);
-            var hunt = Ui.IconButton("Hunt", content, theme != null ? theme.cameraIcon : null, onHunt);
-            Centre((RectTransform)hunt.transform, new Vector2(-52f, 12f), 62f);
-            var label = Ui.Text("Hunt Label", content, "HUNT", 12f, Color.white);
-            if (theme != null) label.font = theme.Body(TextWeight.Bold);
-            label.characterSpacing = 8f;
-            label.textWrappingMode = TextWrappingModes.NoWrap;
-            label.rectTransform.anchorMin = label.rectTransform.anchorMax = new Vector2(1f, 0.5f);
-            label.rectTransform.pivot = new Vector2(0.5f, 0.5f);
-            label.rectTransform.anchoredPosition = new Vector2(-52f, -40f);
-            label.rectTransform.sizeDelta = new Vector2(90f, 16f);
-            huntHalo.gameObject.SetActive(false);
-        }
-
-        /// <summary>A text line spanning from `left` to the Hunt button, between two heights around the middle.</summary>
-        static void Between(RectTransform rect, float left, float bottom, float top)
-        {
-            rect.anchorMin = new Vector2(0f, 0.5f);
-            rect.anchorMax = new Vector2(1f, 0.5f);
-            rect.pivot = new Vector2(0f, 0.5f);
-            rect.offsetMin = new Vector2(left, bottom);
-            rect.offsetMax = new Vector2(-TextRight, top);
-        }
-
-        /// <summary>A square of `size` centred at `centre` from the right-middle of the panel.</summary>
-        static void Centre(RectTransform rect, Vector2 centre, float size)
-        {
-            rect.anchorMin = rect.anchorMax = new Vector2(1f, 0.5f);
-            rect.pivot = new Vector2(0.5f, 0.5f);
-            rect.anchoredPosition = centre;
-            rect.sizeDelta = new Vector2(size, size);
+            // START HUNT: blue pill across the bottom of the card.
+            var huntButton = Ui.PillButton("Hunt", card, "START HUNT", onHunt, 24f);
+            button = (RectTransform)huntButton.transform;
+            button.anchorMin = new Vector2(0f, 0f);
+            button.anchorMax = new Vector2(1f, 0f);
+            button.pivot = new Vector2(0.5f, 0f);
+            button.offsetMin = new Vector2(20f, 20f);
+            button.offsetMax = new Vector2(-20f, 20f + 64f);
+            buttonLabel = huntButton.GetComponentInChildren<TextMeshProUGUI>();
+            if (theme != null) buttonLabel.font = theme.Body(TextWeight.Bold);
+            buttonLabel.characterSpacing = 4f;
         }
     }
 }

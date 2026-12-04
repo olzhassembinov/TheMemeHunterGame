@@ -2,6 +2,7 @@ using System.Linq;
 using MemeHunter.Game;
 using MemeHunter.Net;
 using MemeHunter.UI.Avatars;
+using MemeHunter.UI.Hunt;
 using MemeHunter.UI.Kit;
 using TMPro;
 using UnityEngine;
@@ -19,83 +20,83 @@ namespace MemeHunter.UI.Profile
     {
         static readonly Color StreakOn = Fig.Hex("FF8A3D");     // today's photo is done: the flame is lit
         static readonly Color StreakOff = Fig.SubText;          // grey until today's photo
-        static readonly Color FreezeFill = Fig.AvatarRing;
         static readonly Color Muted = Fig.MainText.WithAlpha(0.6f);
 
         bool refreshedThisVisit;                                // one server refresh each time the page is opened
-        TextMeshProUGUI boosterText;
+
+        static int placeCache = -1;                                 // the player's position, from the leaderboard
 
         protected override void Build(RectTransform root)
         {
             var player = Session.Player;
             BuildAvatar(root);
 
-            var nickname = Fig.Display(root, Nickname(player), 40f, Fig.MainText);
+            var nickname = Fig.Display(root, Nickname(player), 36f, Fig.MainText);
             nickname.alignment = TextAlignmentOptions.MidlineLeft;
             nickname.enableAutoSizing = true;
             nickname.fontSizeMin = 22f;
-            nickname.fontSizeMax = 40f;
-            nickname.rectTransform.At(225f, 78f, 258f, 42f);
+            nickname.fontSizeMax = 36f;
+            nickname.rectTransform.At(164f, 64f, 302f, 42f);
 
-            var subtitle = Fig.Body(root, Subtitle(), 16f, Fig.MainText, TextWeight.Light);
-            subtitle.alignment = TextAlignmentOptions.MidlineLeft;
-            subtitle.rectTransform.At(225f, 127f, 258f, 24f);
-
-            // Rank: big Jaro number + the rank name (the server sends rank_1 .. rank_5, names in Ranks).
             var rankId = player != null ? player.Rank : null;
-            var level = Fig.Display(root, Ranks.Number(rankId).ToString(), 65f, Fig.MainText);
-            level.alignment = TextAlignmentOptions.MidlineLeft;
-            level.rectTransform.At(225f, 145f, 60f, 72f);
-            var levelLabel = Fig.Body(root, Ranks.Name(rankId).ToUpperInvariant(), 15f, Fig.MainText, TextWeight.Light);
-            levelLabel.alignment = TextAlignmentOptions.MidlineLeft;
-            levelLabel.enableAutoSizing = true;
-            levelLabel.fontSizeMin = 11f;
-            levelLabel.fontSizeMax = 15f;
-            levelLabel.rectTransform.At(283f, 186f, 100f, 20f);
+            var rank = Fig.Body(root, Ranks.Name(rankId).ToUpperInvariant(), 15f, Chip.Blue, TextWeight.Bold);
+            rank.alignment = TextAlignmentOptions.MidlineLeft;
+            rank.Tracking(2f);
+            rank.rectTransform.At(164f, 112f, 302f, 22f);
 
-            // XP bar: teal track 199x9, blue gradient fill. XP inside the current rank.
+            // XP bar: 302x12, XP inside the current rank.
             var (current, needed) = Ranks.Progress(player);
             var topRank = player != null && player.XpToNextRank == null;
-            var track = Ui.Rounded("XP Track", root, Fig.XpTrack, 4.5f);
+            var track = Ui.Rounded("XP Track", root, Chip.Pale, 6f);
             track.raycastTarget = false;
-            track.rectTransform.At(283f, 162f, 199f, 9f);
-            var fill = Ui.Rounded("XP Fill", root, Color.white, 4.5f);
+            track.rectTransform.At(164f, 140f, 302f, 12f);
+            var fill = Ui.Rounded("XP Fill", root, Color.white, 6f);
             fill.raycastTarget = false;
             fill.gameObject.AddComponent<HorizontalGradientEffect>().SetColors(Fig.XpFrom, Fig.XpTo);
-            fill.rectTransform.At(283f, 162f, Mathf.Max(9f, 199f * current / Mathf.Max(1, needed)), 9f);
+            fill.rectTransform.At(164f, 140f, Mathf.Max(12f, 302f * (topRank ? 1f : (float)current / Mathf.Max(1, needed))), 12f);
 
-            var xpLine = topRank ? $"{player.Xp} XP" : $"{current}<color=#A6AED7>/{needed}</color>";
+            var xpLine = topRank ? $"{player.Xp} XP" : $"{current} / {needed} XP";
             var xp = Fig.Body(root, xpLine, 18f, Fig.MainText, TextWeight.Bold);
-            xp.alignment = TextAlignmentOptions.MidlineRight;
-            xp.enableAutoSizing = true;
-            xp.fontSizeMin = 12f;
-            xp.fontSizeMax = 18f;
-            xp.rectTransform.At(383f, 184f, 99f, 20f);
+            xp.alignment = TextAlignmentOptions.MidlineLeft;
+            xp.rectTransform.At(164f, 158f, 170f, 26f);
+            var next = Fig.Body(root, topRank ? "Top rank" : $"{needed - current} to next", 15f, Muted, TextWeight.Regular);
+            next.alignment = TextAlignmentOptions.MidlineRight;
+            next.rectTransform.At(330f, 160f, 136f, 24f);
 
-            // Coins (Score = coins) with the coin icon.
-            var coinsText = Fig.Display(root, player != null ? player.CurrencyBalance.ToString() : "0", 18f, Fig.MainText);
-            coinsText.alignment = TextAlignmentOptions.MidlineRight;
-            coinsText.rectTransform.At(330f, 219f, 118.7f, 20f);
-            var theme = UiTheme.Get();
-            Ui.Image("Coin", root, theme != null ? theme.coinIcon : null).rectTransform.At(462.2f, 219f, 19.4f, 19.4f);
-
-            BuildStreak(root, player);
-            BuildBooster(root, player);
-
-            // BEST MEME CARDS header with its two lines.
-            Fig.Line(root, 18f, 321f, 138f, Fig.SubText);
-            Fig.Line(root, 342f, 321f, 139f, Fig.SubText);
-            var header = Fig.Body(root, "BEST MEME CARDS", 15f, Fig.SubText, TextWeight.Bold);
-            header.alignment = TextAlignmentOptions.Center;
-            header.Tracking(1.65f);
-            header.rectTransform.At(146f, 312f, 206f, 18f);
-
-            // 2x2 grid at (37, 359): columns 42 px apart, rows 35 px apart.
-            var best = ProfileSection.CatalogRarestFirst().Where(m => ProfileSection.Count(m) > 0).Take(4).ToList();
-            for (var i = 0; i < 4; i++)
+            // Status chips: streak, freezes, coins (+ the XP booster while one is on).
+            var streak = player != null ? player.CurrentStreak : 0;
+            var done = player != null && player.StreakDoneToday;
+            var streakChip = Chip.Create(root, "Streak", "flame", streak == 1 ? "1 DAY" : streak + " DAYS", true, done ? StreakOn : StreakOff, Color.white, 127f);
+            streakChip.At(32f, 208f, 127f, 40f);
+            var freezes = player != null ? player.StreakFreezeCount : 0;
+            var freezeChip = Chip.Create(root, "Freezes", "snow", $"{freezes}/{BoostShop.MaxFreezes}", false, default, Chip.Blue, 93f);
+            freezeChip.At(169f, 208f, 93f, 40f);
+            var coinChip = Chip.Create(root, "Coins", "coin", player != null ? player.CurrencyBalance.ToString() : "0", false, default, Chip.Ink, 97f);
+            coinChip.At(272f, 208f, 97f, 40f);
+            if (player != null && player.BoosterActive)
             {
-                var x = 37f + (i % 2) * (MemeTile.Width + 42f);
-                var y = 359f + (i / 2) * (MemeTile.Height + 35f);
+                var boost = Chip.Create(root, "Boost", "bolt", "x" + player.Booster.Multiplier, true, Chip.Blue, Color.white, 87f);
+                boost.At(379f, 208f, 87f, 40f);
+            }
+
+            // BOOSTS & FREEZES (the label shows the booster countdown while one is on).
+            var (boosts, label) = Widgets.Secondary(root, BoostsLabel(player), BoostShop.Open);
+            ((RectTransform)boosts.transform).At(32f, 268f, 434f, 64f);
+            boostsLabel = label;
+
+            // Three stat tiles.
+            var cardsOwned = ProfileSection.CatalogRarestFirst().Count(m => ProfileSection.Count(m) > 0);
+            Widgets.StatTile(root, "TOTAL XP", player != null ? player.Xp.ToString() : "0").At(32f, 352f, 136.67f, 96f);
+            Widgets.StatTile(root, "PLACE", placeCache > 0 ? "#" + placeCache : "-").At(180.67f, 352f, 136.67f, 96f);
+            Widgets.StatTile(root, "CARDS", cardsOwned.ToString()).At(329.33f, 352f, 136.67f, 96f);
+
+            Widgets.SectionTitle(root, "BEST MEME CARDS", 32f, 468f, 434f);
+
+            // Two best cards (rarest first).
+            var best = ProfileSection.CatalogRarestFirst().Where(m => ProfileSection.Count(m) > 0).Take(2).ToList();
+            for (var i = 0; i < 2; i++)
+            {
+                var x = 40f + i * (MemeTile.Width + 34f);
                 RectTransform slot;
                 if (i < best.Count)
                 {
@@ -106,10 +107,14 @@ namespace MemeHunter.UI.Profile
                 {
                     slot = MemeTile.Empty(root, () => AppNav.OpenScreen(AppNav.Collections));
                 }
-                slot.At(x, y, MemeTile.Width, MemeTile.Height);
+                slot.At(x, 512f, MemeTile.Width, MemeTile.Height);
             }
 
-            CloseButton(root);
+            if (Features.Donate)
+            {
+                var (donate, _) = Widgets.Secondary(root, "SUPPORT THE PROJECT", DonateScreen.Open);
+                ((RectTransform)donate.transform).At(32f, 818f, 434f, 56f);
+            }
 
             if (!Application.isPlaying) return;
             Session.PlayerChanged -= OnPlayerChanged;
@@ -124,62 +129,20 @@ namespace MemeHunter.UI.Profile
             }
         }
 
-        // ---------- Streak and booster (new: server profile) ----------
+        TextMeshProUGUI boostsLabel;
 
-        /// <summary>Daily streak pill (orange once today's photo is done, grey until then) and the freezes held.</summary>
-        void BuildStreak(RectTransform root, PlayerDto player)
+        static string BoostsLabel(PlayerDto player)
         {
-            var streak = player != null ? player.CurrentStreak : 0;
-            var done = player != null && player.StreakDoneToday;
-            var label = streak > 0 ? $"{streak} DAY STREAK" : "NO STREAK YET";
-            var pill = Pill(root, "Streak", done ? StreakOn : StreakOff, label);
-            pill.At(225f, 246f, 132f, 28f);
-
-            var freezes = player != null ? player.StreakFreezeCount : 0;
-            var freeze = Pill(root, "Freezes", FreezeFill, $"FREEZE {freezes}/{BoostShop.MaxFreezes}");
-            freeze.At(363f, 246f, 119f, 28f);
-        }
-
-        /// <summary>The active XP booster with its countdown, and the BOOSTS button that opens the shop.</summary>
-        void BuildBooster(RectTransform root, PlayerDto player)
-        {
-            boosterText = Fig.Body(root, BoosterLine(player), 15f, Muted, TextWeight.Bold);
-            boosterText.alignment = TextAlignmentOptions.MidlineLeft;
-            boosterText.enableAutoSizing = true;
-            boosterText.fontSizeMin = 11f;
-            boosterText.fontSizeMax = 15f;
-            boosterText.rectTransform.At(18f, 281f, 340f, 24f);
-
-            var shop = Ui.PillButton("Boosts", root, "BOOSTS", BoostShop.Open, 17f);
-            ((RectTransform)shop.transform).At(370f, 278f, 112f, 30f);
-        }
-
-        RectTransform Pill(RectTransform root, string name, Color color, string label)
-        {
-            var pill = Ui.Rounded(name, root, color, 14f);
-            var button = pill.gameObject.AddComponent<Button>();
-            button.targetGraphic = pill;
-            button.onClick.AddListener(BoostShop.Open);                  // streak and freezes are bought in the shop
-            var text = Fig.Body(pill.transform, label, 13f, Color.white, TextWeight.Bold);
-            text.alignment = TextAlignmentOptions.Center;
-            text.Tracking(0.8f);
-            text.textWrappingMode = TextWrappingModes.NoWrap;
-            text.rectTransform.Stretch(4f);
-            return pill.rectTransform;
-        }
-
-        static string BoosterLine(PlayerDto player)
-        {
-            if (player == null || !player.BoosterActive) return "No XP boost active";
+            if (player == null || !player.BoosterActive) return "BOOSTS & FREEZES";
             var left = System.TimeSpan.FromSeconds(player.BoosterSecondsLeft);
-            return $"<color=#0099FF>XP BOOST x{player.Booster.Multiplier}</color> · {(int)left.TotalHours:00}:{left.Minutes:00}:{left.Seconds:00} left";
+            return $"XP x{player.Booster.Multiplier} · {(int)left.TotalHours:00}:{left.Minutes:00}:{left.Seconds:00}";
         }
 
         void Update()
         {
             // The booster countdown ticks on the phone (from the server's seconds_left).
-            if (boosterText != null && Session.Player != null && Session.Player.BoosterActive)
-                boosterText.text = BoosterLine(Session.Player);
+            if (boostsLabel != null && Session.Player != null && Session.Player.BoosterActive)
+                boostsLabel.text = BoostsLabel(Session.Player);
         }
 
         // ---------- Server data ----------
@@ -188,6 +151,14 @@ namespace MemeHunter.UI.Profile
         {
             await ServerProgress.RefreshPlayer();                         // coins, rank, XP, streak, booster
             await ServerProgress.Refresh();                               // the caught cards (BEST MEME CARDS)
+            if (!Session.HasPlayer) return;
+            try
+            {
+                var board = await Api.GetLeaderboard(Session.PlayerId, 1);
+                placeCache = board != null && board.Me != null ? board.Me.Position : -1;
+                if (this != null && isActiveAndEnabled) Render();
+            }
+            catch (ApiException) { }                                       // the tile just shows "-"
         }
 
         void OnPlayerChanged(PlayerDto _) { if (isActiveAndEnabled) Render(); }
@@ -220,10 +191,10 @@ namespace MemeHunter.UI.Profile
         void BuildAvatar(RectTransform root)
         {
             // Figma: 183 px circle with a ~5 px #7BB8FF ring (193 px overall) at (17, 86).
-            var ring = Ui.Rounded("Avatar Ring", root, Fig.AvatarRing, 96.5f);
-            ring.rectTransform.At(12f, 81f, 193f, 193f);
-            var circle = Ui.Rounded("Avatar", ring.transform, new Color32(168, 216, 255, 255), 91.5f);
-            circle.rectTransform.Stretch(5f);
+            var ring = Ui.Rounded("Avatar Ring", root, Fig.AvatarRing, 56f);
+            ring.rectTransform.At(32f, 70f, 112f, 112f);
+            var circle = Ui.Rounded("Avatar", ring.transform, new Color32(168, 216, 255, 255), 52f);
+            circle.rectTransform.Stretch(4f);
             circle.raycastTarget = false;
             circle.gameObject.AddComponent<Mask>().showMaskGraphic = true;
             var face = Ui.Image("Face", circle.transform, AvatarCatalog.Selected);
