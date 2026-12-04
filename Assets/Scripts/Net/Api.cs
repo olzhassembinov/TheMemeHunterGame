@@ -135,6 +135,13 @@ namespace MemeHunter.Net
             return req;
         }
 
+        /// <summary>The meme library (GET /memes): the raw JSON, parsed by MemeLibrary (the shape may grow).</summary>
+        public static async Awaitable<JToken> GetMemes()
+        {
+            var req = UnityWebRequest.Get(ApiConfig.BaseUrl + "/memes");
+            return await Send<JToken>(req, ApiConfig.DefaultTimeoutSeconds);
+        }
+
         static async Awaitable<T> Send<T>(UnityWebRequest req, int timeoutSeconds)
         {
             using (req)   // frees native memory when finished, even on errors

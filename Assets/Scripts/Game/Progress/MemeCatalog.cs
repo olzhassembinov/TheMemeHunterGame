@@ -12,7 +12,10 @@ namespace MemeHunter.Game
     {
         static MemeData[] all;
 
-        public static MemeData[] All => all ??= Resources.LoadAll<MemeData>("Memes")
+        /// <summary>The server library when it is available (MemeLibrary), otherwise the memes in Resources/Memes.</summary>
+        public static MemeData[] All => MemeLibrary.HasItems ? MemeLibrary.Items : LocalAll;
+
+        static MemeData[] LocalAll => all ??= Resources.LoadAll<MemeData>("Memes")
             .Where(m => m != null && !string.IsNullOrEmpty(m.MemeId))
             .OrderBy(m => m.Rarity).ThenBy(m => m.DisplayName)
             .ToArray();
