@@ -148,7 +148,9 @@ namespace MemeHunter.UI.Hunt
             if (MemeInFrame || offset.sqrMagnitude < 1e-6f) return;
 
             // Arrow on an oval around the frame, pointing toward the meme.
-            var dir = offset.normalized;
+            // Measure the direction in pixels, not in viewport fractions: the screen is not square, so on a diagonal
+            // the fractions would give the wrong angle.
+            var dir = new Vector2(offset.x * Screen.width, offset.y * Screen.height).normalized;
             arrow.gameObject.SetActive(true);
             arrow.anchoredPosition = new Vector2(dir.x * 150f, dir.y * 260f);
             arrow.localRotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(dir.y, dir.x) * Mathf.Rad2Deg - 90f);

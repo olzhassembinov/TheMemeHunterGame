@@ -5,16 +5,27 @@ namespace MemeHunter.Game
 {
     /// <summary>
     /// Which way the phone points (degrees clockwise from north) and the bearing to a place.
-    /// Uses the phone's compass; if it has none (or it is unavailable), the walking direction from GPS is used;
-    /// if that is unknown too, north-up (heading 0).
+    /// The heading follows the AR camera every frame (smooth, no lag). The phone's compass only calibrates the
+    /// difference between the AR world and real north, slowly, so a noisy sensor cannot make the arrow jump.
+    /// Fallbacks: the raw compass, then the walking direction from GPS, then north-up (heading 0).
     /// </summary>
     public static class GeoCompass
     {
+        const float CalibrationGain = 0.04f;        // how fast the offset follows the compass (per sample)
+        const float MaxPitchForSample = 0.85f;      // skip samples when the camera looks almost straight up or down
+
         static bool started;
         static bool compassBroken;
+        static bool warned;
         static double lastLat, lastLng;
         static bool hasLast;
         static float movementHeading = float.NaN;
+
+        // Offset between the AR world and north, kept as a unit vector so that 359 and 1 average correctly.
+        static bool calibrated;
+        static Vector2 offsetVector;
+        static int lastSampleFrame = -1;
+        static float lastCompassStamp = -1f;
 
         /// <summary>True when the heading comes from a real sensor or from walking, false for the north-up fallback.</summary>
         public static bool HasHeading { get; private set; }
@@ -25,20 +36,76 @@ namespace MemeHunter.Game
             {
                 Start();
                 TrackMovement();
-                if (!compassBroken)
+                SampleCompass();
+
+                var cam = Camera.main;
+                if (calibrated && cam != null && CameraYaw(cam, out var yaw))
                 {
-                    try
-                    {
-                        if (Input.compass.enabled && Input.compass.timestamp > 0)
-                        {
-                            HasHeading = true;
-                            return Input.compass.trueHeading > 0f ? Input.compass.trueHeading : Input.compass.magneticHeading;
-                        }
-                    }
-                    catch (InvalidOperationException) { compassBroken = true; }   // legacy input disabled on this build
+                    HasHeading = true;
+                    return Mathf.Repeat(yaw + CurrentOffset(), 360f);
                 }
+
+                if (TryReadCompass(out var raw))
+                {
+                    HasHeading = true;
+                    return raw;
+                }
+
                 HasHeading = !float.IsNaN(movementHeading);
                 return HasHeading ? movementHeading : 0f;
+            }
+        }
+
+        static float CurrentOffset() => Mathf.Atan2(offsetVector.y, offsetVector.x) * Mathf.Rad2Deg;
+
+        /// <summary>Direction the camera looks in the AR world (degrees, clockwise from the world's +Z). false if it looks straight up/down.</summary>
+        static bool CameraYaw(Camera cam, out float yaw)
+        {
+            var f = cam.transform.forward;
+            yaw = 0f;
+            if (Mathf.Abs(f.y) > MaxPitchForSample) return false;
+            yaw = Mathf.Atan2(f.x, f.z) * Mathf.Rad2Deg;
+            return true;
+        }
+
+        /// <summary>Once per frame: nudges the AR-to-north offset towards (compass - camera yaw).</summary>
+        static void SampleCompass()
+        {
+            if (lastSampleFrame == Time.frameCount) return;
+            lastSampleFrame = Time.frameCount;
+
+            var cam = Camera.main;
+            if (cam == null || !CameraYaw(cam, out var yaw)) return;
+            if (!TryReadCompass(out var compass, requireNewSample: true)) return;
+
+            var diff = (compass - yaw) * Mathf.Deg2Rad;
+            var sample = new Vector2(Mathf.Cos(diff), Mathf.Sin(diff));
+            if (!calibrated) { offsetVector = sample; calibrated = true; return; }
+            offsetVector = Vector2.Lerp(offsetVector, sample, CalibrationGain);
+            if (offsetVector.sqrMagnitude < 1e-6f) offsetVector = sample;
+            offsetVector.Normalize();
+        }
+
+        static bool TryReadCompass(out float heading, bool requireNewSample = false)
+        {
+            heading = 0f;
+            if (compassBroken) return false;
+            try
+            {
+                if (!Input.compass.enabled || Input.compass.timestamp <= 0) return false;
+                if (requireNewSample)
+                {
+                    var stamp = (float)Input.compass.timestamp;
+                    if (Mathf.Approximately(stamp, lastCompassStamp)) return false;
+                    lastCompassStamp = stamp;
+                }
+                heading = Input.compass.trueHeading > 0f ? Input.compass.trueHeading : Input.compass.magneticHeading;
+                return true;
+            }
+            catch (InvalidOperationException)
+            {
+                MarkBroken();
+                return false;
             }
         }
 
@@ -47,7 +114,16 @@ namespace MemeHunter.Game
             if (started) return;
             started = true;
             try { Input.compass.enabled = true; }
-            catch (InvalidOperationException) { compassBroken = true; }
+            catch (InvalidOperationException) { MarkBroken(); }
+        }
+
+        static void MarkBroken()
+        {
+            compassBroken = true;
+            if (warned) return;
+            warned = true;
+            Debug.LogWarning("GeoCompass: Input.compass is unavailable (Player > Active Input Handling is 'Input System Package' only). " +
+                             "The arrow falls back to the walking direction. Set it to 'Both' to use the compass.");
         }
 
         /// <summary>Walking direction: bearing between GPS fixes at least 8 m apart.</summary>

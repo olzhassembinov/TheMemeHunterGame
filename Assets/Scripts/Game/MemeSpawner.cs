@@ -1,13 +1,10 @@
-using System.Collections.Generic;
-using TMPro;
 using UnityEngine;
-using UnityEngine.XR.ARFoundation;
-using UnityEngine.XR.ARSubsystems;
 
 namespace MemeHunter.Game
 {
     /// <summary>
     /// Puts the meme into the camera view when the player is close enough to catch it.
+    /// The meme is a cube with its picture on every face, floating in front of the player.
     /// Show(rarity) / Hide() / SetPhotoMode(bool). Creates everything from code: no scene or prefab edits.
     /// </summary>
     public static class MemeSpawner
@@ -73,42 +70,35 @@ namespace MemeHunter.Game
 
     public sealed class MemeSpawnerView : MonoBehaviour
     {
-        const float MaxWidthM = 1f;                 // the meme fits into a box 1 m wide ...
-        const float MaxHeightM = 2f;                // ... and 2 m tall (keeps the picture's proportions)
-        const float DistanceM = 3f;                 // placed this far in front of the player
-        const float AssumedPhoneHeightM = 1.4f;     // floor is assumed this far below the phone if no floor is found
-        const float FloorSearchSeconds = 1.5f;      // how long we look for the real floor before guessing
+        const float CubeSizeM = 0.6f;               // the cube is this wide, tall and deep
+        const float DistanceM = 3f;                 // placed this far in front of the player (horizontally)
+        const float BelowEyesM = 0.3f;              // and this far below the phone: about chest height, no floor needed
 
-        static readonly List<ARRaycastHit> hits = new List<ARRaycastHit>();
-
-        GameObject billboard;
+        GameObject cube;
+        Material material;
         Texture2D placeholderTexture;
-        int version;            // Hide() changes it, so a placement that is still waiting for the floor is cancelled
-        bool wanted;            // a meme is shown or being placed
+        bool wanted;            // a meme is shown
         bool photoMode;
 
-        public async void Show(string rarity, string cardId)
+        public void Show(string rarity, string cardId)
         {
             if (wanted) return;
-            wanted = true;
-            var myVersion = ++version;
 
             var cam = Camera.main != null ? Camera.main : FindFirstObjectByType<Camera>();
-            if (cam == null) { wanted = false; return; }
+            if (cam == null) return;
 
-            var spot = await FindSpotAsync(cam);
-            if (myVersion != version || cam == null) return;     // hidden while we were looking for the floor
-
-            billboard = BuildBillboard(rarity, cardId, spot, cam.transform);
-            billboard.SetActive(!photoMode);
+            wanted = true;
+            cube = BuildCube(rarity, cardId, SpotInFrontOf(cam.transform));
+            cube.SetActive(!photoMode);
         }
 
         public void Hide()
         {
             wanted = false;
-            version++;
-            if (billboard != null) Destroy(billboard);
-            billboard = null;
+            if (cube != null) Destroy(cube);
+            cube = null;
+            if (material != null) Destroy(material);
+            material = null;
             if (placeholderTexture != null) Destroy(placeholderTexture);
             placeholderTexture = null;
         }
@@ -116,128 +106,92 @@ namespace MemeHunter.Game
         public bool TryGetCenter(out Vector3 center)
         {
             center = default;
-            if (billboard == null) return false;
-            center = billboard.transform.position + Vector3.up * (MaxHeightM * 0.4f);   // roughly the middle of the picture
+            if (cube == null) return false;
+            center = cube.transform.position;
             return true;
         }
 
         public void SetPhotoMode(bool on)
         {
             photoMode = on;
-            if (billboard != null) billboard.SetActive(!on);
+            if (cube != null) cube.SetActive(!on);
         }
 
         // ---------- Where to put it ----------
 
-        /// <summary>Point on the floor about 3 m in front of the player. Uses AR plane detection if it finds a floor in time.</summary>
-        async Awaitable<Vector3> FindSpotAsync(Camera cam)
+        /// <summary>
+        /// A point DistanceM in front of the camera (flat), a bit below the phone. It does not depend on the floor, so a
+        /// wrong floor height cannot put the meme into the ground or up in the sky. The point is fixed in the world.
+        /// </summary>
+        static Vector3 SpotInFrontOf(Transform cam)
         {
-            var camPos = cam.transform.position;
-            var forward = cam.transform.forward;
+            var forward = cam.forward;
             forward.y = 0f;
-            if (forward.sqrMagnitude < 0.01f) forward = Vector3.forward;
+            if (forward.sqrMagnitude < 0.01f)                       // looking straight down or up: use the top edge of the phone
+                forward = Vector3.ProjectOnPlane(cam.up, Vector3.up);
+            if (forward.sqrMagnitude < 0.01f)
+                forward = Vector3.forward;
             forward.Normalize();
-
-            var guess = camPos + forward * DistanceM + Vector3.down * AssumedPhoneHeightM;
-
-            var raycaster = FindFirstObjectByType<ARRaycastManager>();
-            var planes = FindFirstObjectByType<ARPlaneManager>();
-            var waited = 0f;
-            while (raycaster != null && waited < FloorSearchSeconds)
-            {
-                var ray = new Ray(camPos, (guess - camPos).normalized);
-                hits.Clear();
-                if (raycaster.Raycast(ray, hits, TrackableType.PlaneWithinPolygon))
-                {
-                    foreach (var hit in hits)
-                    {
-                        // Only a floor (horizontal plane facing up), not a wall.
-                        var plane = planes != null ? planes.GetPlane(hit.trackableId) : null;
-                        if (plane != null && plane.alignment != PlaneAlignment.HorizontalUp) continue;
-
-                        var p = hit.pose.position;
-                        var flat = new Vector2(p.x - camPos.x, p.z - camPos.z).magnitude;
-                        if (flat > 1.5f && flat < 8f) return p;
-                    }
-                }
-
-                // Not exactly there (yet): use the lowest floor-like plane AR already knows. The real floor is the lowest one.
-                if (waited >= 0.5f && TryGetLowestFloorY(planes, camPos.y, out var knownFloorY))
-                    return new Vector3(guess.x, knownFloorY, guess.z);
-
-                await Awaitable.NextFrameAsync();
-                waited += Time.unscaledDeltaTime;
-            }
-
-            if (TryGetLowestFloorY(planes, camPos.y, out var lastFloorY))
-                return new Vector3(guess.x, lastFloorY, guess.z);
-            return guess;                                       // no plane at all: assume the floor is 1.4 m below the phone
-        }
-
-        /// <summary>Height of the lowest horizontal plane that is at least 1 m below the phone (tables and shelves are higher).</summary>
-        static bool TryGetLowestFloorY(ARPlaneManager planes, float phoneY, out float floorY)
-        {
-            floorY = 0f;
-            if (planes == null) return false;
-
-            var found = false;
-            foreach (var plane in planes.trackables)
-            {
-                if (plane.alignment != PlaneAlignment.HorizontalUp) continue;
-                var y = plane.transform.position.y;
-                if (y > phoneY - 1f) continue;
-                if (!found || y < floorY) { floorY = y; found = true; }
-            }
-            return found;
+            return cam.position + forward * DistanceM + Vector3.down * BelowEyesM;
         }
 
         // ---------- What to show ----------
 
-        GameObject BuildBillboard(string rarity, string cardId, Vector3 spot, Transform cam)
+        /// <summary>
+        /// A real solid cube (Unity's built-in cube mesh, so every face is opaque and hides the ones behind it).
+        /// The meme picture is on every face, cropped to a square from the centre.
+        /// </summary>
+        GameObject BuildCube(string rarity, string cardId, Vector3 spot)
         {
-            var root = new GameObject("MemeBillboard");
-            root.transform.position = spot;                      // the bottom of the meme stands on this point
+            var root = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            root.name = "MemeCube";
+            var collider = root.GetComponent<Collider>();
+            if (collider != null) Destroy(collider);                // nothing should bump into it
+            root.transform.position = spot;
 
-            var art = new GameObject("Art", typeof(SpriteRenderer));
-            art.transform.SetParent(root.transform, false);
-            var sr = art.GetComponent<SpriteRenderer>();
-            sr.sortingOrder = 5;
+            var renderer = root.GetComponent<MeshRenderer>();
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
+
+            // The flat Unlit material lives in Resources, so the build always contains its shader variants
+            // (Shader.Find gave a pink cube on the phone). If it is missing, the primitive's own material is used.
+            var template = Resources.Load<Material>("MemeCube/MemeCube");
+            material = new Material(template != null ? template : renderer.sharedMaterial);
 
             var texture = MemeImages.PickFor(rarity, cardId);
+            var scale = Vector2.one;
+            var offset = Vector2.zero;
             if (texture != null)
             {
-                // Real picture, scaled to fit the 1 x 2 m box. Pivot is bottom-center.
-                var aspect = (float)texture.width / texture.height;
-                var width = Mathf.Min(MaxWidthM, MaxHeightM * aspect);
-                var height = width / aspect;
-                var pixelsPerUnit = texture.height / height;
-                sr.sprite = Sprite.Create(texture, new Rect(0, 0, texture.width, texture.height),
-                    new Vector2(0.5f, 0f), pixelsPerUnit, 0, SpriteMeshType.FullRect);
+                // Crop to a square from the centre so the picture is not stretched.
+                if (texture.width > texture.height)
+                {
+                    scale.x = (float)texture.height / texture.width;
+                    offset.x = (1f - scale.x) * 0.5f;
+                }
+                else if (texture.height > texture.width)
+                {
+                    scale.y = (float)texture.width / texture.height;
+                    offset.y = (1f - scale.y) * 0.5f;
+                }
             }
             else
             {
-                // No pictures in Resources/MemeBillboards yet: a plain coloured 1 x 2 m panel with the rarity written on it.
+                // No pictures yet: a plain colour by rarity.
                 placeholderTexture = new Texture2D(1, 1, TextureFormat.RGBA32, false);
                 placeholderTexture.SetPixel(0, 0, PlaceholderColor(rarity));
                 placeholderTexture.Apply();
-                sr.sprite = Sprite.Create(placeholderTexture, new Rect(0, 0, 1, 1), new Vector2(0.5f, 0f), 1f);
-                art.transform.localScale = new Vector3(MaxWidthM, MaxHeightM, 1f);
-
-                var labelGo = new GameObject("Label");
-                labelGo.transform.SetParent(root.transform, false);
-                labelGo.transform.localPosition = new Vector3(0f, MaxHeightM * 0.5f, -0.01f);   // in front of the panel
-                var label = labelGo.AddComponent<TextMeshPro>();
-                label.text = (string.IsNullOrEmpty(rarity) ? "meme" : rarity).ToUpperInvariant() + "\nMEME";
-                label.alignment = TextAlignmentOptions.Center;
-                label.color = Color.white;
-                label.enableAutoSizing = true;
-                label.fontSizeMin = 0.5f;
-                label.fontSizeMax = 6f;
-                label.rectTransform.sizeDelta = new Vector2(MaxWidthM * 0.9f, MaxHeightM * 0.9f);
-                label.sortingOrder = 6;
+                texture = placeholderTexture;
             }
 
-            root.AddComponent<MemeBillboardView>().Init(cam);
+            texture.wrapMode = TextureWrapMode.Clamp;
+            material.mainTexture = texture;
+            material.mainTextureScale = scale;
+            material.mainTextureOffset = offset;
+            material.color = Color.white;
+            renderer.sharedMaterial = material;
+
+            root.AddComponent<MemeCubeView>().Init(spot, CubeSizeM);
             return root;
         }
 
@@ -245,28 +199,38 @@ namespace MemeHunter.Game
         {
             switch ((rarity ?? "").Trim().ToLowerInvariant())
             {
-                // Same palette as the UI (MemeHunter.UI.Rarity), slightly see-through.
-                case "uncommon":  return new Color32(128, 239, 141, 242);
-                case "rare":      return new Color32(102, 44, 248, 242);
-                case "legendary": return new Color32(255, 196, 37, 242);
-                default:          return new Color32(194, 194, 194, 242);
+                // Same palette as the UI (MemeHunter.UI.Rarity).
+                case "uncommon":  return new Color32(128, 239, 141, 255);
+                case "rare":      return new Color32(102, 44, 248, 255);
+                case "epic":      return new Color32(168, 85, 247, 255);
+                case "legendary": return new Color32(255, 196, 37, 255);
+                default:          return new Color32(194, 194, 194, 255);
             }
         }
     }
 
-    /// <summary>Pop-in animation and a slight "breathing". Turns to face the player once, then stays where it is.</summary>
-    public sealed class MemeBillboardView : MonoBehaviour
+    /// <summary>
+    /// Pop-in animation, a slow spin and a gentle float. The cube stays at its world point (it does not follow the player),
+    /// so walking towards it really gets you closer.
+    /// </summary>
+    public sealed class MemeCubeView : MonoBehaviour
     {
         const float PopSeconds = 0.35f;
+        const float SpinDegreesPerSecond = 35f;
+        const float TiltDegrees = 15f;              // leaning forward a little shows the top face too
+        const float FloatMeters = 0.05f;
+        const float FloatSpeed = 1.6f;
 
+        Vector3 anchor;
+        float size = 1f;
         float age;
 
-        public void Init(Transform camera)
+        public void Init(Vector3 worldPoint, float cubeSize)
         {
-            var away = transform.position - camera.position;     // sprites are seen from their -Z side
-            away.y = 0f;
-            if (away.sqrMagnitude > 0.01f)
-                transform.rotation = Quaternion.LookRotation(away);
+            anchor = worldPoint;
+            size = cubeSize;
+            age = 0f;
+            transform.localScale = Vector3.zero;
         }
 
         void Update()
@@ -274,9 +238,9 @@ namespace MemeHunter.Game
             age += Time.deltaTime;
 
             var pop = Mathf.Clamp01(age / PopSeconds);
-            var scale = pop < 1f ? EaseOutBack(pop) : 1f;
-            var breathing = 1f + 0.02f * Mathf.Sin(age * 2.5f);          // feet stay on the ground
-            transform.localScale = new Vector3(scale, scale * breathing, scale);
+            transform.localScale = Vector3.one * size * (pop < 1f ? EaseOutBack(pop) : 1f);
+            transform.position = anchor + Vector3.up * (Mathf.Sin(age * FloatSpeed) * FloatMeters);
+            transform.rotation = Quaternion.Euler(TiltDegrees, age * SpinDegreesPerSecond, 0f);
         }
 
         static float EaseOutBack(float t)
