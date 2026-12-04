@@ -36,12 +36,18 @@ namespace MemeHunter.UI.Hunt
 
         public event Action CatchRequested;
         public event Action StartHuntRequested;
+        public event Action ShutterRequested;       // the Take photo button while photos 2 and 3 are collected
 
         HuntPhase phase = HuntPhase.NoHunt;
         double distanceM = -1;
         string rarity;
         string busyMessage;
         TimeSpan? timeLeft;                     // the claim's countdown (null: none / unknown)
+        bool collecting;                        // photos 2 and 3 of the hunt are being taken
+        int collectTaken;
+        string collectHint;
+        RectTransform photoDots;
+        RoundedRectGraphic[] photoDotGraphics;
 
         // Built UI
         FogGraphic fog;
@@ -105,6 +111,17 @@ namespace MemeHunter.UI.Hunt
         /// <summary>Shows a message in the narrative box and blocks the buttons (e.g. "Sending photo..."); null clears it.</summary>
         public void SetBusy(string message) { busyMessage = message; Refresh(); }
 
+        /// <summary>Photo collection after the Catch: how many photos exist so far and what the player should do next.</summary>
+        public void SetCollecting(int taken, int total, string hint)
+        {
+            collecting = true;
+            collectTaken = taken;
+            collectHint = hint;
+            Refresh();
+        }
+
+        public void ClearCollecting() { collecting = false; Refresh(); }
+
         // ---------- Per frame: steadiness, meme in frame, arrow ----------
 
         void Update()
@@ -133,7 +150,7 @@ namespace MemeHunter.UI.Hunt
         {
             MemeInFrame = false;
             arrow.gameObject.SetActive(false);
-            if (phase != HuntPhase.Near) return;
+            if (phase != HuntPhase.Near || collecting) return;
 
             var cam = Camera.main;
             if (cam == null || !MemeSpawner.TryGetCenter(out var center))
@@ -174,6 +191,12 @@ namespace MemeHunter.UI.Hunt
 
             fog.Density = FogDensity();
 
+            frame.gameObject.SetActive(!collecting);
+            photoDots.gameObject.SetActive(collecting);
+            if (collecting)
+                for (var i = 0; i < photoDotGraphics.Length; i++)
+                    photoDotGraphics[i].color = i < collectTaken ? MemeHunterUiColors.Lime : new Color(1f, 1f, 1f, 0.45f);
+
             var frameColor = phase != HuntPhase.Near ? new Color(1f, 1f, 1f, 0.75f)
                 : MemeInFrame ? (IsSteady ? MemeHunterUiColors.LegendaryGold : MemeHunterUiColors.Lime)
                 : new Color(1f, 1f, 1f, 0.9f);
@@ -183,8 +206,8 @@ namespace MemeHunter.UI.Hunt
 
             // The pill is "Start hunt" without a hunt, "Catch" during one. Disabled = faded.
             var idle = phase == HuntPhase.NoHunt;
-            actionLabel.text = idle ? "Start hunt" : "Catch";
-            var enabled = busyMessage == null && (idle || CanCatch);
+            actionLabel.text = idle ? "Start hunt" : collecting ? "Take photo" : "Catch";
+            var enabled = busyMessage == null && (idle || (collecting ? IsSteady : CanCatch));
             actionButton.interactable = enabled;
             actionImage.color = enabled ? Color.white : new Color(1f, 1f, 1f, 0.45f);
             actionLabel.color = enabled ? Color.white : new Color(1f, 1f, 1f, 0.7f);
@@ -195,6 +218,7 @@ namespace MemeHunter.UI.Hunt
         string NarrativeText()
         {
             if (busyMessage != null) return busyMessage;
+            if (collecting) return collectHint + TimerLine();
             var name = Rarity.MemeWithArticle(rarity, true);
             switch (phase)
             {
@@ -265,6 +289,18 @@ namespace MemeHunter.UI.Hunt
             distanceText = Ui.Text("Distance", pill.transform, string.Empty, 40f, MemeHunterUiColors.Lime, display: true);
             distanceText.rectTransform.Stretch();
             distanceText.textWrappingMode = TextWrappingModes.NoWrap;
+
+            // Three dots for the photos of this hunt (shown only while photos 2 and 3 are collected), where the distance block sits.
+            photoDots = Ui.Rect("Photo Dots", canvas).Place(new Vector2(0.5f, 1f), new Vector2(0f, -152f), new Vector2(140f, 30f));
+            photoDotGraphics = new RoundedRectGraphic[3];
+            for (var i = 0; i < photoDotGraphics.Length; i++)
+            {
+                var dot = Ui.Rounded("Photo Dot", photoDots, Color.white, 13f);
+                dot.raycastTarget = false;
+                dot.rectTransform.Place(new Vector2(0.5f, 0.5f), new Vector2((i - 1) * 44f, 0f), new Vector2(26f, 26f));
+                photoDotGraphics[i] = dot;
+            }
+            photoDots.gameObject.SetActive(false);
 
             compass = CompassWidget.Create(canvas);
             ((RectTransform)compass.transform).Place(new Vector2(0.5f, 1f), new Vector2(0f, -150f), new Vector2(150f, 126f));
@@ -340,6 +376,7 @@ namespace MemeHunter.UI.Hunt
         void OnActionPressed()
         {
             if (phase == HuntPhase.NoHunt) StartHuntRequested?.Invoke();
+            else if (collecting) { if (IsSteady) ShutterRequested?.Invoke(); }
             else if (CanCatch) CatchRequested?.Invoke();
         }
     }

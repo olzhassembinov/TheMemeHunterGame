@@ -23,6 +23,10 @@ namespace MemeHunter.Game
         const double MaxSearchRadiusM = 3000.0;  // cards farther than this are ignored (server returns all for now)
         const double CatchAllowedM = CatchRadiusM * 2;   // GPS tolerance when the photo is actually sent
         const int MaxClaimAttempts = 5;                  // cards tried one after another when other hunters take them first
+        const int PhotosPerHunt = 3;                     // photo 1 is the Catch, photos 2 and 3 are taken from other angles
+        const float HoldStillSeconds = 0.6f;             // the phone must be this long steady before an automatic photo
+        const float NewAngleDegrees = 25f;               // a new photo needs a turn of at least this much ...
+        const float NewPositionMeters = 1f;              // ... or a step of at least this much from every earlier photo
 
         HuntHud hud;
         ClaimDto hunt;                           // the claimed card (exact coordinates) or null
@@ -31,6 +35,7 @@ namespace MemeHunter.Game
         double lastDistanceM = -1;
         double lastAccuracyM;                    // GPS error radius of the last position (DEV label)
         bool near;
+        bool shutterPressed;                     // the Take photo button was tapped while collecting photos
 
         // ---------- Automatic creation when the AR scene loads ----------
 
@@ -295,9 +300,13 @@ namespace MemeHunter.Game
                 var jpeg = await PhotoCapture.TakeAsync();
                 if (jpeg == null) return;                    // cancelled: the hunt stays active, the player can retry
 
-                // 2) Upload (can take many seconds: the backend forwards it to doskaz.kz)
+                // 2) Photos 2 and 3: the game takes them itself from other angles (or the Take photo button does).
+                var photos = new List<byte[]> { jpeg };
+                if (!await CollectMorePhotosAsync(photos)) return;   // the player left, or the 30 minutes ran out
+
+                // 3) Upload all photos in one request (can take many seconds: the backend forwards them to doskaz.kz)
                 hud.SetBusy("Catching the meme...");
-                var result = await Api.SubmitPhoto(Session.PlayerId, hunt.CardId, fix.Lat, fix.Lng, jpeg);
+                var result = await Api.SubmitPhotos(Session.PlayerId, hunt.CardId, fix.Lat, fix.Lng, photos);
 
                 if (result.Status == "sent")
                 {
@@ -347,6 +356,105 @@ namespace MemeHunter.Game
                 busy = false;
                 if (hud != null) hud.SetBusy(null);           // the player may already have left the AR screen
             }
+        }
+
+        // ---------- Photos 2 and 3 ----------
+
+        /// <summary>
+        /// Photo 1 is the catch moment. The other photos are taken automatically when the phone is held steady after a turn
+        /// of at least 25 degrees or a step of 1 m, and the picture is sharp and bright enough. The Take photo button is the
+        /// manual fallback. Returns false when the hunt ended or the player left the screen meanwhile.
+        /// </summary>
+        async Awaitable<bool> CollectMorePhotosAsync(List<byte[]> photos)
+        {
+            var poses = new List<(Vector3 position, Vector3 forward)>();
+            NotePose(poses);                                  // where photo 1 was taken
+            var steadyFor = 0f;
+            var rejected = 0;
+            var cooldown = 0.8f;
+            shutterPressed = false;
+            hud.ShutterRequested += OnShutter;
+            try
+            {
+                while (photos.Count < PhotosPerHunt)
+                {
+                    if (this == null || hud == null) return false;
+                    if (hunt == null) return false;
+                    if (Session.HuntExpired(hunt)) { ExpireHunt(); return false; }
+
+                    var dt = Time.unscaledDeltaTime;
+                    cooldown -= dt;
+                    steadyFor = hud.IsSteady ? steadyFor + dt : 0f;
+                    var newAngle = IsNewAngle(poses);
+                    hud.SetCollecting(photos.Count, PhotosPerHunt, HintFor(photos.Count, newAngle, steadyFor));
+
+                    if (shutterPressed)
+                    {
+                        shutterPressed = false;
+                        var manual = await PhotoCapture.TakeAsync();
+                        if (manual != null) { photos.Add(manual); NotePose(poses); steadyFor = 0f; cooldown = 0.8f; }
+                    }
+                    else if (AutoShots && newAngle && steadyFor >= HoldStillSeconds && cooldown <= 0f)
+                    {
+                        // After two rejected pictures the next one is kept anyway, so a dark street cannot block the hunt.
+                        var auto = await PhotoCapture.TakeAutoAsync(acceptAny: rejected >= 2);
+                        if (auto != null) { photos.Add(auto); NotePose(poses); rejected = 0; steadyFor = 0f; cooldown = 0.8f; }
+                        else { rejected++; cooldown = 1.5f; }
+                    }
+                    await Awaitable.NextFrameAsync();
+                }
+                return true;
+            }
+            finally
+            {
+                if (hud != null) { hud.ShutterRequested -= OnShutter; hud.ClearCollecting(); }
+            }
+        }
+
+        void OnShutter() => shutterPressed = true;
+
+        /// <summary>The Editor has no camera and the native camera app cannot run by itself: there only the button takes photos.</summary>
+        static bool AutoShots
+        {
+            get
+            {
+#if UNITY_EDITOR
+                return false;
+#else
+                return !ApiConfig.UseNativeCamera;
+#endif
+            }
+        }
+
+        static string HintFor(int taken, bool newAngle, float steadyFor)
+        {
+            var label = $"Photo {taken + 1} of {PhotosPerHunt}: ";
+            if (!newAngle) return label + "turn or step to a new angle";
+            if (!AutoShots) return label + "tap Take photo";
+            return label + (steadyFor < HoldStillSeconds ? "hold still..." : "taking it...");
+        }
+
+        static bool TryGetPose(out Vector3 position, out Vector3 forward)
+        {
+            var cam = Camera.main;
+            position = cam != null ? cam.transform.position : default;
+            forward = cam != null ? cam.transform.forward : default;
+            return cam != null;
+        }
+
+        static void NotePose(List<(Vector3 position, Vector3 forward)> poses)
+        {
+            if (TryGetPose(out var position, out var forward)) poses.Add((position, forward));
+        }
+
+        /// <summary>true when the camera is far enough (in angle or position) from every earlier photo.</summary>
+        static bool IsNewAngle(List<(Vector3 position, Vector3 forward)> poses)
+        {
+            if (!TryGetPose(out var position, out var forward)) return true;
+            foreach (var pose in poses)
+                if (Vector3.Angle(pose.forward, forward) < NewAngleDegrees && Vector3.Distance(pose.position, position) < NewPositionMeters)
+                    return false;
+            return true;
         }
 
         /// <summary>After the "Meme caught!" popup the player lands on the map again.</summary>

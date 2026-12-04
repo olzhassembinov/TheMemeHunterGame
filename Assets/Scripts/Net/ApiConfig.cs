@@ -59,7 +59,7 @@ namespace MemeHunter.Net
         public const string DonateUrl = "";
 
         public const int DefaultTimeoutSeconds = 15;  // normal calls
-        public const int SubmitTimeoutSeconds = 60;   // photo upload: can be slow on a weak mobile network
+        public const int SubmitTimeoutSeconds = 90;   // upload of up to 3 photos: can be slow on a weak mobile network
 
         /// <summary>Address without a trailing slash, e.g. http://192.168.0.12:8000</summary>
         public static string BaseUrl

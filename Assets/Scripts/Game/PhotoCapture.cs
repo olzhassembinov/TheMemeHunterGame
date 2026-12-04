@@ -31,10 +31,51 @@ namespace MemeHunter.Game
         }
 
         /// <summary>
-        /// In-app shutter: hides every Canvas, the DEV panels, the meme and the AR surface overlay for one frame, takes a screenshot of the
-        /// camera image, shows them again and plays a short flash.
+        /// Photos 2 and 3 of a hunt, taken by the game itself: the same screenshot as the shutter, but it is only kept when
+        /// the picture is bright enough and sharp (or when <paramref name="acceptAny"/> is set, so the hunt never gets stuck).
+        /// Returns null when the picture was rejected. Not used in the Editor.
         /// </summary>
+        public static async Awaitable<byte[]> TakeAutoAsync(bool acceptAny)
+        {
+#if UNITY_EDITOR
+            await Awaitable.NextFrameAsync();
+            return null;
+#else
+            var shot = await CaptureViewfinderTextureAsync();
+            if (shot == null) return null;
+            if (!acceptAny && !PhotoQuality.IsGood(shot))
+            {
+                Object.Destroy(shot);
+                return null;
+            }
+            ShutterFlash.Play();
+            return Encode(shot);
+#endif
+        }
+
+        /// <summary>In-app shutter: screenshot of the camera view without any UI, a short flash, JPEG bytes.</summary>
         static async Awaitable<byte[]> CaptureViewfinderAsync()
+        {
+            var shot = await CaptureViewfinderTextureAsync();
+            if (shot == null)
+                return null;
+            ShutterFlash.Play();
+            return Encode(shot);
+        }
+
+        static byte[] Encode(Texture2D shot)
+        {
+            var jpeg = shot.EncodeToJPG(JpegQuality);
+            if (jpeg.Length > MaxJpegBytes) jpeg = shot.EncodeToJPG(60);   // very large screen: compress harder
+            Object.Destroy(shot);
+            return jpeg;
+        }
+
+        /// <summary>
+        /// Hides every Canvas, the DEV panels, the meme and the AR surface overlay for one frame and takes a screenshot of the
+        /// camera image, then shows them again. The caller destroys the texture.
+        /// </summary>
+        static async Awaitable<Texture2D> CaptureViewfinderTextureAsync()
         {
             var hidden = new List<Canvas>();
             foreach (var canvas in Object.FindObjectsByType<Canvas>(FindObjectsInactive.Exclude, FindObjectsSortMode.None))
@@ -46,7 +87,6 @@ namespace MemeHunter.Game
             DevGui.Hidden = true;
             MemeSpawner.SetPhotoMode(true);          // the virtual meme must not be in the real photo
             // The dotted surface overlay AR draws on floors and walls must not be in the photo either.
-            // AR keeps tracking the surfaces while they are hidden, so the floor search still works.
             var planes = Object.FindFirstObjectByType<ARPlaneManager>();
             if (planes != null) planes.SetTrackablesActive(false);
 
@@ -65,15 +105,7 @@ namespace MemeHunter.Game
                 MemeSpawner.SetPhotoMode(false);
                 if (planes != null) planes.SetTrackablesActive(true);
             }
-
-            if (shot == null)
-                return null;
-
-            ShutterFlash.Play();
-            var jpeg = shot.EncodeToJPG(JpegQuality);
-            if (jpeg.Length > MaxJpegBytes) jpeg = shot.EncodeToJPG(60);   // very large screen: compress harder
-            Object.Destroy(shot);
-            return jpeg;
+            return shot;
         }
 
         /// <summary>

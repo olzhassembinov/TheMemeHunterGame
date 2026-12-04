@@ -70,15 +70,23 @@ namespace MemeHunter.Net
         public static async Awaitable<SubmissionResultDto> SubmitPhoto(
             string playerId, string cardId, double lat, double lng, byte[] jpeg)
         {
-            // multipart/form-data: four text fields + one file field called "photo".
+            return await SubmitPhotos(playerId, cardId, lat, lng, new[] { jpeg });
+        }
+
+        /// <summary>One hunt, one request: 1 to 3 photos of the place (the server field "photos").</summary>
+        public static async Awaitable<SubmissionResultDto> SubmitPhotos(
+            string playerId, string cardId, double lat, double lng, System.Collections.Generic.IList<byte[]> photos)
+        {
+            // multipart/form-data: four text fields + one file field called "photos" per picture.
             var form = new WWWForm();
             form.AddField("player_id", playerId);
             form.AddField("card_id", cardId);
             form.AddField("lat", Num(lat));
             form.AddField("lng", Num(lng));
-            form.AddBinaryData("photo", jpeg, "photo.jpg", "image/jpeg");
+            for (var i = 0; i < photos.Count; i++)
+                form.AddBinaryData("photos", photos[i], "photo" + (i + 1) + ".jpg", "image/jpeg");
             var req = UnityWebRequest.Post(ApiConfig.BaseUrl + "/submissions", form);
-            // Long timeout: a photo upload on a weak mobile network can take a while.
+            // Long timeout: three photos on a weak mobile network can take a while.
             return await Send<SubmissionResultDto>(req, ApiConfig.SubmitTimeoutSeconds);
         }
 
