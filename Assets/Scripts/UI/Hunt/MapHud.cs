@@ -173,6 +173,33 @@ namespace MemeHunter.UI.Hunt
                 ShowNearbyPopup(nearest.Rarity);
         }
 
+        /// <summary>Tap on a meme dot: a small popup with its rarity and distance (the dot position is approximate).</summary>
+        void OnMapTapped(Vector2 position)
+        {
+            if (!dotLayer.gameObject.activeSelf || !Geo.TryGetFix(out var fix)) return;
+
+            const float Reach = 40f;                                       // finger-sized, bigger than the 24-unit dot
+            NearbyCardDto best = null;
+            var bestDistance = Reach;
+            foreach (var card in cards)
+            {
+                var d = Vector2.Distance(position, map.Project(card.ApproxLat, card.ApproxLng));
+                if (d < bestDistance) { bestDistance = d; best = card; }
+            }
+
+            var hunt = Session.ActiveHunt;
+            if (hunt != null && Vector2.Distance(position, map.Project(hunt.Lat, hunt.Lng)) <= bestDistance)
+            {
+                var meters = Geo.DistanceMeters(fix.Lat, fix.Lng, hunt.Lat, hunt.Lng);
+                Popup.Show("Your meme", $"{Rarity.Name(Rarity.Parse(hunt.Rarity))} · {FormatDistance(meters)} away");
+                return;
+            }
+            if (best == null) return;
+
+            var away = Geo.DistanceMeters(fix.Lat, fix.Lng, best.ApproxLat, best.ApproxLng);
+            Popup.Show(Rarity.Name(Rarity.Parse(best.Rarity)) + " meme", "About " + FormatDistance(away) + " away");
+        }
+
         bool CameraUnlocked => Session.ActiveHunt != null || (nearestM >= 0 && nearestM <= NearbyPopupM);
 
         void ShowNearbyPopup(string rarity)
@@ -246,6 +273,7 @@ namespace MemeHunter.UI.Hunt
             HideChild(screen, "Map Placeholder Label");
             map = TileMapLayer.Create(root);
             map.LiftCredit(DirectionPanel.Height);
+            map.Tapped += OnMapTapped;
 
             dotLayer = Ui.Rect("Meme Dots", root).Stretch();
 

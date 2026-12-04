@@ -4,6 +4,7 @@ using MemeHunter.UI.Kit;
 using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
 using UnityEngine.Networking;
 using UnityEngine.UI;
 
@@ -16,7 +17,7 @@ namespace MemeHunter.UI.Hunt
     /// levels (+ / -), pans by dragging, and Recenter snaps back to the player. A light cyan tint matches Figma.
     /// Project(lat, lng) gives the canvas position of any place, so the meme dots line up with the streets.
     /// </summary>
-    public sealed class TileMapLayer : MonoBehaviour, IBeginDragHandler, IDragHandler
+    public sealed class TileMapLayer : MonoBehaviour, IBeginDragHandler, IDragHandler, IPointerClickHandler
     {
         public const int DefaultZoom = 16;                   // ~870 m across the 498-unit-wide screen in Almaty
         const int MinZoom = 12, MaxZoom = 19;
@@ -24,6 +25,8 @@ namespace MemeHunter.UI.Hunt
         const int MaxCachedTiles = 160;
         const string OsmUrl = "https://tile.openstreetmap.org/{0}/{1}/{2}.png";
         const string MapboxUrl = "https://api.mapbox.com/styles/v1/mapbox/streets-v12/tiles/256/{0}/{1}/{2}@2x?access_token={3}";
+        const float DoubleTapSeconds = 0.4f;                  // two taps closer in time than this are a double tap
+        const float DoubleTapPixels = 90f;                    // ... and closer on the screen than this
         const string UserAgent = "MemeHunter/0.1 (university game project)";   // OSM asks apps to identify themselves
 
         static string mapboxToken;
@@ -61,11 +64,21 @@ namespace MemeHunter.UI.Hunt
         Canvas canvas;
         TextMeshProUGUI credit;
 
-        int zoom = DefaultZoom;
+        int zoom = DefaultZoom;                              // the tile level that is drawn
+        float zoomF = DefaultZoom;                           // the smooth zoom the player sees (zoom + a fraction)
+        float zoomTarget = DefaultZoom;                      // where the + / - buttons and double tap are heading
         double centerLat = 43.2389, centerLng = 76.8897;     // Almaty until the first GPS fix
         bool followPlayer = true;
 
+        bool pinching;
+        float lastPinchDistance;
+        float lastTapTime = -10f;
+        Vector2 lastTapPosition;
+
         public int Zoom => zoom;
+
+        /// <summary>A single tap on the map; the position is relative to the screen centre, like Project().</summary>
+        public event Action<Vector2> Tapped;
 
         public static TileMapLayer Create(RectTransform parent)
         {
@@ -87,32 +100,107 @@ namespace MemeHunter.UI.Hunt
             centerLng = lng;
         }
 
-        public void ZoomBy(int levels) => zoom = Mathf.Clamp(zoom + levels, MinZoom, MaxZoom);
+        /// <summary>Zooms in or out by whole levels with a short smooth animation.</summary>
+        public void ZoomBy(int levels) =>
+            zoomTarget = Mathf.Clamp(Mathf.Round(zoomTarget) + levels, MinZoom, MaxZoom);
 
         public void Recenter()
         {
             followPlayer = true;
-            zoom = DefaultZoom;
+            zoomTarget = DefaultZoom;
         }
 
         /// <summary>Canvas position (relative to the screen centre) of a place on the current map view.</summary>
         public Vector2 Project(double lat, double lng)
         {
-            var p = World(lat, lng, zoom);
-            var c = World(centerLat, centerLng, zoom);
+            var p = World(lat, lng, zoomF);
+            var c = World(centerLat, centerLng, zoomF);
             return new Vector2((float)(p.x - c.x), (float)(c.y - p.y));     // world y grows southwards
         }
 
         // ---------- Dragging ----------
 
-        public void OnBeginDrag(PointerEventData eventData) => followPlayer = false;
+        public void OnBeginDrag(PointerEventData eventData)
+        {
+            if (pinching || TouchPositions(out _, out _) >= 2) return;
+            followPlayer = false;
+        }
 
         public void OnDrag(PointerEventData eventData)
         {
+            if (pinching || TouchPositions(out _, out _) >= 2) return;      // two fingers zoom, they do not move the map
             var scale = canvas != null ? canvas.scaleFactor : 1f;
             var delta = eventData.delta / scale;
-            var c = World(centerLat, centerLng, zoom);
-            (centerLat, centerLng) = FromWorld(c.x - delta.x, c.y + delta.y, zoom);
+            var c = World(centerLat, centerLng, zoomF);
+            (centerLat, centerLng) = FromWorld(c.x - delta.x, c.y + delta.y, zoomF);
+        }
+
+        // ---------- Taps, double tap, pinch ----------
+
+        public void OnPointerClick(PointerEventData eventData)
+        {
+            if (eventData.dragging || pinching) return;
+            // Double tap (own detection: the UI module's clickCount does not report touch double taps): one level closer.
+            var now = Time.unscaledTime;
+            if (now - lastTapTime < DoubleTapSeconds && (eventData.position - lastTapPosition).sqrMagnitude < DoubleTapPixels * DoubleTapPixels)
+            {
+                lastTapTime = -10f;
+                ZoomBy(1);
+                return;
+            }
+            lastTapTime = now;
+            lastTapPosition = eventData.position;
+            if (tileRoot != null && RectTransformUtility.ScreenPointToLocalPointInRectangle(
+                    tileRoot, eventData.position, eventData.pressEventCamera, out var local))
+                Tapped?.Invoke(local - tileRoot.rect.center);
+        }
+
+        /// <summary>Number of fingers on the screen; a and b are the first two positions.</summary>
+        static int TouchPositions(out Vector2 a, out Vector2 b)
+        {
+            a = b = default;
+            var screen = Touchscreen.current;
+            if (screen == null) return 0;
+            var count = 0;
+            foreach (var touch in screen.touches)
+            {
+                if (!touch.isInProgress) continue;
+                if (count == 0) a = touch.position.ReadValue();
+                else if (count == 1) b = touch.position.ReadValue();
+                count++;
+            }
+            return count;
+        }
+
+        void HandleZoomInput()
+        {
+            var fingers = TouchPositions(out var a, out var b);
+            if (fingers >= 2)
+            {
+                var distance = Vector2.Distance(a, b);
+                if (!pinching) { pinching = true; lastPinchDistance = Mathf.Max(distance, 1f); return; }
+                // The map follows the fingers: doubling the distance between them is exactly one zoom level.
+                if (distance > 1f)
+                    zoomF = Mathf.Clamp(zoomF + Mathf.Log(distance / lastPinchDistance, 2f), MinZoom, MaxZoom);
+                lastPinchDistance = Mathf.Max(distance, 1f);
+                zoomTarget = zoomF;
+                return;
+            }
+            pinching = false;
+
+            // Ease towards the target set by the buttons / double tap (not while the fingers are driving the zoom).
+            if (!Mathf.Approximately(zoomF, zoomTarget))
+            {
+                zoomF = Mathf.Lerp(zoomF, zoomTarget, 1f - Mathf.Exp(-12f * Time.unscaledDeltaTime));
+                if (Mathf.Abs(zoomF - zoomTarget) < 0.002f) zoomF = zoomTarget;
+            }
+
+            var mouse = Mouse.current;                                       // Editor: the mouse wheel zooms
+            if (fingers == 0 && mouse != null)
+            {
+                var wheel = mouse.scroll.ReadValue().y;
+                if (Mathf.Abs(wheel) > 0.1f) ZoomBy(wheel > 0f ? 1 : -1);
+            }
         }
 
         // ---------- Tiles ----------
@@ -120,7 +208,10 @@ namespace MemeHunter.UI.Hunt
         void Update()
         {
             if (tileRoot == null) return;
-            var size = tileRoot.rect.size;
+            HandleZoomInput();
+            zoom = Mathf.Clamp(Mathf.RoundToInt(zoomF), MinZoom, MaxZoom);
+            var tileScale = Mathf.Pow(2f, zoomF - zoom);            // 0.7 .. 1.4: tiles are stretched between whole levels
+            var size = tileRoot.rect.size / tileScale;
             var c = World(centerLat, centerLng, zoom);
             var count = 1 << zoom;
 
@@ -145,7 +236,8 @@ namespace MemeHunter.UI.Hunt
                     shown[slot] = image;
                 }
                 var rect = image.rectTransform;
-                rect.anchoredPosition = new Vector2((float)(tx * TileSize - c.x + TileSize / 2f), (float)(c.y - ty * TileSize - TileSize / 2f));
+                rect.anchoredPosition = new Vector2((float)(tx * TileSize - c.x + TileSize / 2f), (float)(c.y - ty * TileSize - TileSize / 2f)) * tileScale;
+                rect.sizeDelta = new Vector2(TileSize + 0.5f, TileSize + 0.5f) * tileScale;
 
                 if (cache.TryGetValue(key, out var texture)) { image.texture = texture; image.color = Color.white; }
                 else { image.texture = null; image.color = new Color(0, 0, 0, 0); Load(key, zoom, wrappedX, ty); }
@@ -229,18 +321,18 @@ namespace MemeHunter.UI.Hunt
 
         // ---------- Web Mercator ----------
 
-        static (double x, double y) World(double lat, double lng, int z)
+        static (double x, double y) World(double lat, double lng, float z)
         {
-            var scale = TileSize * (1 << z);
+            var scale = TileSize * Math.Pow(2.0, z);
             var sin = Math.Sin(Math.Max(-85.05112878, Math.Min(85.05112878, lat)) * Math.PI / 180.0);
             var x = (lng + 180.0) / 360.0 * scale;
             var y = (0.5 - Math.Log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * scale;
             return (x, y);
         }
 
-        static (double lat, double lng) FromWorld(double x, double y, int z)
+        static (double lat, double lng) FromWorld(double x, double y, float z)
         {
-            var scale = TileSize * (1 << z);
+            var scale = TileSize * Math.Pow(2.0, z);
             var lng = x / scale * 360.0 - 180.0;
             var n = Math.PI - 2.0 * Math.PI * y / scale;
             var lat = 180.0 / Math.PI * Math.Atan(Math.Sinh(n));
