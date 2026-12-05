@@ -12,7 +12,7 @@ public class WelcomeScreenStartGame : MonoBehaviour
     /// already registered skips the form on the next launch. Elsewhere (Editor, development build) the full form:
     /// name, city, birth date.
     /// </summary>
-    static bool NameOnly => ApiConfig.BetaRelease;
+    static bool NameOnly => false;                 // every build uses the Figma onboarding (Welcome, Nickname, Consent)
 
     static bool autoSkipDone;     // the form is skipped once per app launch (so Back from Profile can still show it)
 

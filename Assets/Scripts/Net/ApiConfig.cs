@@ -40,11 +40,10 @@ namespace MemeHunter.Net
 #endif
 
         /// <summary>
-        /// Beta: skips the Terms of use and the Allow geolocation &amp; camera screens (the phone still asks for
-        /// location and camera the moment the game needs them). Elsewhere (the demo build) they show after registration.
-        /// Declared after BetaRelease on purpose: static fields are initialised in the order they are written.
+        /// true skips the onboarding consent and permission screens (testing only). The beta shows them too:
+        /// photos of real players go to doskaz.kz, so the consent is needed.
         /// </summary>
-        public static readonly bool SkipConsentScreens = BetaRelease;
+        public static readonly bool SkipConsentScreens = false;
 
         /// <summary>
         /// false: the AR screen is the viewfinder and Catch takes the photo in the app.
