@@ -214,12 +214,17 @@ namespace MemeHunter.UI.Profile
 
         static string Subtitle()
         {
-            if (!PlayerPrefs.HasKey("Year")) return PlayerPrefs.GetString("City", string.Empty);
+            var city = PlayerPrefs.GetString("City", string.Empty);
+            if (!PlayerPrefs.HasKey("Year")) return city;
             var today = System.DateTime.Today;
             var age = today.Year - PlayerPrefs.GetInt("Year");
-            var month = PlayerPrefs.GetInt("Month", 1);
-            if (today.Month < month || (today.Month == month && today.Day < PlayerPrefs.GetInt("Day", 1))) age--;
-            return $"Age {Mathf.Max(0, age)}, {PlayerPrefs.GetString("City", string.Empty)}";
+            if (PlayerPrefs.HasKey("Month"))
+            {
+                var month = PlayerPrefs.GetInt("Month", 1);
+                if (today.Month < month || (today.Month == month && today.Day < PlayerPrefs.GetInt("Day", 1))) age--;
+            }
+            var text = $"Age {Mathf.Max(0, age)}";
+            return city.Length > 0 ? text + ", " + city : text;
         }
     }
 }

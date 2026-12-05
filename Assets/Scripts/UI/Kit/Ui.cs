@@ -162,20 +162,26 @@ namespace MemeHunter.UI.Kit
             return button;
         }
 
-        /// <summary>Blue gradient pill with a label (Figma CONTINUE / Catch buttons).</summary>
+        /// <summary>Figma Button / Type=Primary: blue gradient pill (#3D86DB -> #2B70C5), white bold label.</summary>
         public static Button PillButton(string name, Transform parent, string label, Action onClick, float fontSize = 28f)
         {
+            var pill = Rounded(name, parent, Color.white, 999f);              // radius is clamped to half the height
+            pill.gameObject.AddComponent<HorizontalGradientEffect>().SetColors(PrimaryFrom, PrimaryTo);
+            var button = pill.gameObject.AddComponent<Button>();
+            button.targetGraphic = pill;
+            button.transition = Selectable.Transition.None;
+            var text = Text("Label", pill.transform, label, fontSize, Color.white);
             var theme = UiTheme.Get();
-            var image = Image(name, parent, theme != null ? theme.pillButton : null, false);
-            image.raycastTarget = true;
-            var button = image.gameObject.AddComponent<Button>();
-            button.targetGraphic = image;
-            var text = Text("Label", image.transform, label, fontSize, Color.white);
+            if (theme != null) text.font = theme.Body(TextWeight.Bold);
+            text.characterSpacing = 4f;
             text.rectTransform.Stretch();
             text.textWrappingMode = TextWrappingModes.NoWrap;
             if (onClick != null)
                 button.onClick.AddListener(() => onClick());
             return button;
         }
+
+        static readonly Color PrimaryFrom = new Color32(0x3D, 0x86, 0xDB, 255);
+        static readonly Color PrimaryTo = new Color32(0x2B, 0x70, 0xC5, 255);
     }
 }

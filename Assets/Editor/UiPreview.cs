@@ -47,8 +47,12 @@ namespace MemeHunter.Editor
             CaptureScreen<MemeCardScreen>("meme_card");
             CaptureScreen<MemeCardScreen>("meme_card_16x9", new Vector2Int(1080, 1920));
             CaptureLeaderboard();
-            Capture("terms", () => MemeHunter.UI.Onboarding.ConsentFlow.ShowTerms(null));
-            Capture("permissions", () => MemeHunter.UI.Onboarding.ConsentFlow.ShowPermissions(null));
+            Capture("onboarding_welcome", () => MemeHunter.UI.Onboarding.ConsentFlow.ShowWelcome(null));
+            Capture("onboarding_nickname", () => MemeHunter.UI.Onboarding.ConsentFlow.ShowNickname(null));
+            Capture("onboarding_consent", () => MemeHunter.UI.Onboarding.ConsentFlow.ShowConsent(false, null));
+            Capture("onboarding_consent_updated", () => MemeHunter.UI.Onboarding.ConsentFlow.ShowConsent(true, null));
+            Capture("onboarding_privacy", () => MemeHunter.UI.Onboarding.ConsentFlow.ShowPrivacy());
+            Capture("permissions", () => MemeHunter.UI.Onboarding.ConsentFlow.ShowPermissions(null, force: true));
             Capture("donate", () => DonateScreen.Open());
             Capture("donate_thanks", () => DonateScreen.OpenThanks());
         }

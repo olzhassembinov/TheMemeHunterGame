@@ -33,8 +33,13 @@ namespace MemeHunter.Net
 
         public static async Awaitable<PlayerDto> CreatePlayer(string displayName)
         {
-            // JSON body: {"display_name": "..."}
-            var body = JsonConvert.SerializeObject(new { display_name = displayName });
+            // JSON body: {"display_name": "...", "year_of_birth": 2004, "consent_version": 1}; the last two only when known
+            // (the server ignores fields it does not have yet).
+            var json = new JObject { ["display_name"] = displayName };
+            if (PlayerPrefs.HasKey("Year")) json["year_of_birth"] = PlayerPrefs.GetInt("Year");
+            var consent = MemeHunter.UI.Onboarding.Consent.AcceptedVersion;
+            if (consent.Length > 0) json["consent_version"] = int.TryParse(consent, out var number) ? (JToken)number : consent;
+            var body = json.ToString(Newtonsoft.Json.Formatting.None);
             var req = new UnityWebRequest(ApiConfig.BaseUrl + "/players", UnityWebRequest.kHttpVerbPOST)
             {
                 uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(body)),
@@ -42,6 +47,13 @@ namespace MemeHunter.Net
             };
             req.SetRequestHeader("Content-Type", "application/json");
             return await Send<PlayerDto>(req, ApiConfig.DefaultTimeoutSeconds);
+        }
+
+        /// <summary>The privacy notice and its consent_version (GET /privacy-notice).</summary>
+        public static async Awaitable<JToken> GetPrivacyNotice()
+        {
+            var req = UnityWebRequest.Get(ApiConfig.BaseUrl + "/privacy-notice");
+            return await Send<JToken>(req, ApiConfig.DefaultTimeoutSeconds);
         }
 
         public static async Awaitable<PlayerDto> GetPlayer(string playerId)

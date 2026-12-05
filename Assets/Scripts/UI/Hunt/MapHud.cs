@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using MemeHunter.Game;
 using MemeHunter.Net;
+using MemeHunter.UI.Onboarding;
 using MemeHunter.UI.Kit;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -28,6 +29,8 @@ namespace MemeHunter.UI.Hunt
         RectTransform playerDot;
         DirectionPanel panel;
         RectTransform coinChip, streakChip;
+        RectTransform locationOff;
+        float nextPermissionCheck;
 
         readonly List<NearbyCardDto> cards = new List<NearbyCardDto>();
         readonly HashSet<string> announced = new HashSet<string>();   // cards that already showed the popup
@@ -59,8 +62,50 @@ namespace MemeHunter.UI.Hunt
             UpdateDots();
             panel.SetHuntGlow(CameraUnlocked);
             UpdateChips();
+            CheckLocationPermission();
             if (!loading && Time.unscaledTime >= nextRefresh)
                 RefreshNearby();
+        }
+
+        /// <summary>Figma "Location off": a card instead of the hunt panel while the phone's location is not allowed.</summary>
+        void CheckLocationPermission()
+        {
+            if (Time.unscaledTime < nextPermissionCheck) return;
+            nextPermissionCheck = Time.unscaledTime + 0.5f;
+            var allowed = Consent.HasLocation;
+            locationOff.gameObject.SetActive(!allowed);
+            panel.gameObject.SetActive(allowed);
+        }
+
+        RectTransform BuildLocationOff(RectTransform root)
+        {
+            var card = Ui.BorderedCard("Location Off", root, Chip.Pale, Chip.Border, 28f, 2f);
+            card.anchorMin = new Vector2(0f, 0f);
+            card.anchorMax = new Vector2(1f, 0f);
+            card.pivot = new Vector2(0.5f, 0f);
+            card.offsetMin = new Vector2(24f, 120f);
+            card.offsetMax = new Vector2(-24f, 120f + 224f);
+
+            var icon = Ui.Image("Icon", card, Icons.Get("locate"));
+            icon.color = Chip.Blue;
+            icon.rectTransform.At(20f, 23f, 30f, 30f);
+            var title = Fig.Display(card, "Location is off", 30f, Fig.MainText);
+            title.alignment = TMPro.TextAlignmentOptions.MidlineLeft;
+            title.rectTransform.At(62f, 20f, 360f, 36f);
+            var text = Fig.Body(card, "Turn on location in phone settings to see memes near you.", 18f, Fig.Hex("3E4A7D"));
+            text.rectTransform.At(20f, 68f, 410f, 60f);
+            var button = Ui.PillButton("Open Settings", card, "OPEN SETTINGS", Consent.OpenSettings, 24f);
+            var rect = (RectTransform)button.transform;
+            rect.anchorMin = rect.anchorMax = new Vector2(0f, 1f);
+            rect.pivot = new Vector2(0f, 1f);
+            rect.anchoredPosition = new Vector2(20f, -140f);
+            rect.sizeDelta = new Vector2(410f, 64f);
+            var label = button.GetComponentInChildren<TMPro.TextMeshProUGUI>();
+            var theme = UiTheme.Get();
+            if (theme != null) label.font = theme.Body(TextWeight.Bold);
+            label.characterSpacing = 4f;
+            card.gameObject.SetActive(false);
+            return card;
         }
 
         void UpdateChips()
@@ -313,6 +358,7 @@ namespace MemeHunter.UI.Hunt
             // Direction bar along the bottom edge (drawn last: on top of the map and the dots).
             panel = DirectionPanel.Create(root, OnHuntPressed);
             panel.Show("LOCATING", null, "Finding you...");
+            locationOff = BuildLocationOff(root);
         }
 
         static RectTransform Column(RectTransform parent, string name, Vector2 anchor, Vector2 offset, int count)

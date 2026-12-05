@@ -47,7 +47,11 @@ namespace MemeHunter.UI
             var popup = FindFirstObjectByType<Popup>();
             if (popup != null) { popup.Close(); return; }
             if (DonateScreen.CloseIfOpen()) return;
-            if (Onboarding.ConsentFlow.IsOpen) return;                            // the terms are answered with their buttons
+            if (Onboarding.ConsentFlow.IsOpen)                                    // onboarding: its own back step, else leave the app
+            {
+                if (!Onboarding.ConsentFlow.HandleBack()) MoveToBackground();
+                return;
+            }
 
             var scene = SceneManager.GetActiveScene().name;
             if (scene == WelcomeScene) { MoveToBackground(); return; }

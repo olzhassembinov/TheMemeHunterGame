@@ -1,5 +1,6 @@
 using System;
 using MemeHunter.Game;
+using MemeHunter.UI.Onboarding;
 using MemeHunter.UI.Kit;
 using TMPro;
 using UnityEngine;
@@ -59,9 +60,11 @@ namespace MemeHunter.UI.Hunt
         RectTransform arrow;
         Button actionButton;
         TextMeshProUGUI actionLabel;
-        Image actionImage;
+        Graphic actionImage;
         RectTransform sideMenu;
         RectTransform hintPill;
+        GameObject cameraOff;
+        float nextPermissionCheck;
         TextMeshProUGUI hintText;
         Button backButton;
         CompassWidget compass;
@@ -128,6 +131,11 @@ namespace MemeHunter.UI.Hunt
 
         void Update()
         {
+            if (Time.unscaledTime >= nextPermissionCheck)
+            {
+                nextPermissionCheck = Time.unscaledTime + 0.5f;
+                if (cameraOff != null) cameraOff.SetActive(!Consent.HasCamera);
+            }
             TrackSteadiness();
             TrackMeme();
             Refresh();
@@ -345,7 +353,7 @@ namespace MemeHunter.UI.Hunt
 
             // CATCH / START HUNT: full-width pill at the bottom (Figma 434x64).
             actionButton = Ui.PillButton("Action", canvas, "CATCH", OnActionPressed, 28f);
-            actionImage = (Image)actionButton.targetGraphic;
+            actionImage = actionButton.targetGraphic;
             actionLabel = actionButton.GetComponentInChildren<TextMeshProUGUI>();
             if (theme != null) actionLabel.font = theme.Body(TextWeight.Bold);
             actionLabel.characterSpacing = 4f;
@@ -362,6 +370,50 @@ namespace MemeHunter.UI.Hunt
             backButton = close.gameObject.AddComponent<Button>();
             backButton.targetGraphic = close;
             backButton.onClick.AddListener(() => AppNav.OpenScreen(AppNav.Map));
+
+            BuildCameraOff(canvas);
+        }
+
+        /// <summary>Figma "Hunt / Camera off": a full screen over the hunt while camera access is not allowed.</summary>
+        void BuildCameraOff(RectTransform canvas)
+        {
+            var screen = Ui.Rounded("Camera Off", canvas, Fig.Background, 0f);
+            screen.rectTransform.Stretch();                                  // raycasts on: nothing behind can be tapped
+            cameraOff = screen.gameObject;
+
+            var disc = Ui.Rounded("Disc", screen.transform, Fig.Hex("C9E3FA"), 48f);
+            disc.raycastTarget = false;
+            disc.rectTransform.Place(new Vector2(0.5f, 0.5f), new Vector2(0f, 120f), new Vector2(96f, 96f));
+            var glyph = Ui.Image("Icon", disc.transform, Icons.Get("camera"));
+            glyph.color = Fig.Hex("2B6CC4");
+            glyph.rectTransform.Place(new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(44f, 44f));
+
+            var title = Fig.Display(screen.transform, "Camera is off", 40f, Fig.MainText);
+            title.alignment = TextAlignmentOptions.Center;
+            title.rectTransform.Place(new Vector2(0.5f, 0.5f), new Vector2(0f, 30f), new Vector2(434f, 48f));
+            var text = Fig.Body(screen.transform, "Allow camera access in phone settings to catch memes.", 19f, Fig.Hex("3E4A7D"));
+            text.alignment = TextAlignmentOptions.Center;
+            text.rectTransform.Place(new Vector2(0.5f, 0.5f), new Vector2(0f, -40f), new Vector2(380f, 64f));
+
+            var settings = Ui.PillButton("Open Settings", screen.transform, "OPEN SETTINGS", Consent.OpenSettings, 26f);
+            var rect = (RectTransform)settings.transform;
+            rect.Place(new Vector2(0.5f, 0f), new Vector2(0f, 56f), new Vector2(434f, 64f));
+            var label = settings.GetComponentInChildren<TextMeshProUGUI>();
+            var theme = UiTheme.Get();
+            if (theme != null) label.font = theme.Body(TextWeight.Bold);
+            label.characterSpacing = 4f;
+
+            var close = Ui.Rounded("Close", screen.transform, Fig.Hex("262E5B"), 32f);
+            close.rectTransform.Place(new Vector2(0f, 1f), new Vector2(24f, -48f), new Vector2(64f, 64f));
+            close.rectTransform.pivot = new Vector2(0f, 1f);
+            var x = Ui.Image("Icon", close.transform, Icons.Get("close"));
+            x.color = Color.white;
+            x.rectTransform.Place(new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(28f, 28f));
+            var closeButton = close.gameObject.AddComponent<Button>();
+            closeButton.targetGraphic = close;
+            closeButton.onClick.AddListener(() => AppNav.OpenScreen(AppNav.Map));
+
+            screen.gameObject.SetActive(false);
         }
 
         void AddMenuButton(string name, Sprite icon, Action onClick)

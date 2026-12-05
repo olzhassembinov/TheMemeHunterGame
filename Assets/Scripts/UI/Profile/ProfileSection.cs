@@ -30,6 +30,8 @@ namespace MemeHunter.UI.Profile
             // Players who started before the consent screens existed are asked once here.
             if (!Onboarding.Consent.Accepted)
                 Onboarding.ConsentFlow.Run(null);
+            else
+                Onboarding.Consent.RefreshNotice();                              // a newer notice: "Consent updated"
 
             HideByName("Persistent UI");
             // Old close buttons (e.g. "Notifications Back") went to a fixed screen: make them real Back buttons.

@@ -24,7 +24,21 @@ public class WelcomeScreenStartGame : MonoBehaviour
 
     void Start()
     {
-        if (!NameOnly) return;
+        if (!NameOnly)
+        {
+            // Development builds: the Figma onboarding (Welcome, Nickname, Consent, Permissions) over this old form.
+            if (!autoSkipDone && PlayerPrefs.HasKey("Nickname") && MemeHunter.UI.Onboarding.Consent.Accepted)
+            {
+                autoSkipDone = true;
+                GoToGame();
+            }
+            else
+            {
+                autoSkipDone = true;
+                MemeHunter.UI.Onboarding.ConsentFlow.RunNewPlayer(() => SceneManager.LoadScene(MemeHunter.UI.AppNav.MainScene));
+            }
+            return;
+        }
 
         foreach (var field in new[] { day, month, year, city })
             if (field != null) field.gameObject.SetActive(false);
